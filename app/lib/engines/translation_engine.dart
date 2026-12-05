@@ -7,6 +7,7 @@ import '../core/glossary.dart';
 import '../core/lang.dart';
 import '../core/number_check.dart';
 import '../core/prompt.dart';
+import 'local_llama.dart';
 
 /// 번역 결과와 검증 정보.
 class TranslationResult {
@@ -120,6 +121,33 @@ class LlamaServerEngine implements TranslationEngine {
     final content = (j['choices'] as List).first['message']['content'] as String;
     // 혹시 사고 과정 태그가 붙으면 제거한다.
     return content.replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '').trim();
+  }
+}
+
+/// 이 PC 에 내장된 llama-server 를 필요할 때 켜서 쓰는 엔진.
+class LocalEngine implements TranslationEngine {
+  LocalEngine(this.local) : _http = LlamaServerEngine(baseUrl: 'http://127.0.0.1:${local.port}');
+
+  final LocalLlama local;
+  final LlamaServerEngine _http;
+
+  @override
+  String get name => 'Hy-MT3 (이 PC 내장)';
+
+  @override
+  Future<String?> healthCheck() async {
+    try {
+      await local.start();
+      return null;
+    } catch (e) {
+      return '$e'.replaceFirst('Exception: ', '');
+    }
+  }
+
+  @override
+  Future<String> complete(String prompt) async {
+    await local.start();
+    return _http.complete(prompt);
   }
 }
 

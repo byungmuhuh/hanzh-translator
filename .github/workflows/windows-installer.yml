@@ -1,0 +1,98 @@
+# Windows 설치 프로그램(setup.exe) 자동 빌드.
+# - main 에 push 할 때마다: 테스트 → Windows 빌드 → 설치 파일을 Actions 산출물로 저장
+# - v로 시작하는 태그(v0.1.0 등)를 push 하면: GitHub Releases 에 설치 파일을 올림
+name: Windows 설치 프로그램
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 버전 읽기
+        id: ver
+        run: |
+          $v = Get-Content tools/setup/versions.json -Raw | ConvertFrom-Json
+          $appVer = (Select-String -Path app/pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          "flutter=$($v.flutter)" >> $env:GITHUB_OUTPUT
+          "llama=$($v.llamaCppTag)" >> $env:GITHUB_OUTPUT
+          "app=$appVer" >> $env:GITHUB_OUTPUT
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.ver.outputs.flutter }}
+          channel: stable
+          cache: true
+
+      - name: 패키지 받기 · 테스트
+        working-directory: app
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Windows 앱 빌드
+        working-directory: app
+        run: flutter build windows --release
+
+      - name: 번역 엔진(llama.cpp) 넣기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ steps.ver.outputs.llama }}'
+          if (-not $tag) { $tag = gh release view --repo ggml-org/llama.cpp --json tagName -q .tagName }
+          Write-Host "llama.cpp $tag"
+          gh release download $tag --repo ggml-org/llama.cpp --pattern '*bin-win-cpu-x64.zip' --dir llama-dl
+          $dest = 'app/build/windows/x64/runner/Release/llama'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Expand-Archive (Get-ChildItem llama-dl/*.zip)[0].FullName -DestinationPath $dest -Force
+          # zip 안에 폴더가 한 겹 더 있으면 꺼낸다
+          $exe = Get-ChildItem $dest -Recurse -Filter llama-server.exe | Select-Object -First 1
+          if (-not $exe) { throw 'llama-server.exe 없음' }
+          if ($exe.DirectoryName -ne (Resolve-Path $dest).Path) { Copy-Item "$($exe.DirectoryName)\*" $dest -Recurse -Force }
+          $tag | Out-File "$dest/TAG.txt" -Encoding ascii
+
+      - name: Visual C++ 런타임 넣기
+        run: |
+          $dest = 'app/build/windows/x64/runner/Release'
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$f" $dest -Force
+            Copy-Item "$env:WINDIR\System32\$f" "$dest/llama" -Force
+          }
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $defs = @("/DAppVersion=${{ steps.ver.outputs.app }}")
+          if (Test-Path 'C:\Program Files (x86)\Inno Setup 6\Languages\Korean.isl') { $defs += '/DKOREAN' }
+          & $iscc @defs installer/hanzh.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 실패 $LASTEXITCODE" }
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HanzhTranslator-Setup
+          path: dist/*.exe
+
+      - name: Releases 에 올리기 (태그일 때)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create '${{ github.ref_name }}' dist/*.exe --repo '${{ github.repository }}' `
+            --title "한중 통번역 ${{ github.ref_name }}" `
+            --notes "Windows 설치 파일. 다운로드 후 실행 → 설치 → 앱의 설정에서 '모델 받기'(처음 한 번, 약 1.1GB)."

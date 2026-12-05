@@ -75,9 +75,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           groupValue: app.engineKind,
           onChanged: (k) => app.update(engineKind: k),
           child: Column(
-            children: [for (final k in EngineKind.values) RadioListTile<EngineKind>(value: k, title: Text(k.label))],
+            children: [
+              for (final k in EngineKind.values)
+                if (k != EngineKind.local || app.local.supported)
+                  RadioListTile<EngineKind>(value: k, title: Text(k.label)),
+            ],
           ),
         ),
+        if (app.engineKind == EngineKind.local) const _LocalModelCard(),
         if (app.engineKind == EngineKind.llamaServer)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -141,4 +146,111 @@ class _Section extends StatelessWidget {
       style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold),
     ),
   );
+}
+
+/// 내장 엔진: 모델 받기 · 상태 · 폴더 열기.
+class _LocalModelCard extends StatefulWidget {
+  const _LocalModelCard();
+
+  @override
+  State<_LocalModelCard> createState() => _LocalModelCardState();
+}
+
+class _LocalModelCardState extends State<_LocalModelCard> {
+  String? _model;
+  bool _loaded = false;
+  bool _downloading = false;
+  int _got = 0;
+  int? _total;
+  String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      _loaded = true;
+      _refresh();
+    }
+  }
+
+  Future<void> _refresh() async {
+    final m = await AppScope.of(context).local.findModel();
+    if (mounted) setState(() => _model = m);
+  }
+
+  Future<void> _download() async {
+    final local = AppScope.of(context).local;
+    setState(() {
+      _downloading = true;
+      _error = null;
+      _got = 0;
+      _total = null;
+    });
+    try {
+      await local.download(
+        onProgress: (g, t) {
+          if (mounted) {
+            setState(() {
+              _got = g;
+              _total = t;
+            });
+          }
+        },
+      );
+    } catch (e) {
+      _error = '$e'.replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    setState(() => _downloading = false);
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final local = AppScope.of(context).local;
+    String mb(int b) => (b / 1048576).toStringAsFixed(0);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _model == null ? '번역 모델이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)' : '모델: ${_model!.split(RegExp(r'[\\/]')).last}',
+            ),
+            if (_downloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: _total == null ? null : _got / _total!),
+              Text('${mb(_got)} / ${_total == null ? '?' : mb(_total!)} MB'),
+            ],
+            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (_model == null && !_downloading)
+                  FilledButton.icon(onPressed: _download, icon: const Icon(Icons.download), label: const Text('모델 받기')),
+                if (_downloading) OutlinedButton(onPressed: local.cancelDownload, child: const Text('취소')),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await local.openModelDir();
+                    await _refresh();
+                  },
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('모델 폴더 열기'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '중국에서 VPN 없이도 hf-mirror · ModelScope 로 받습니다. 직접 받은 .gguf 파일을 모델 폴더에 넣어도 됩니다.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

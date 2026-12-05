@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../engines/local_llama.dart';
 import '../engines/translation_engine.dart';
 import 'glossary.dart';
 import 'lang.dart';
@@ -18,6 +19,7 @@ enum OutputMode {
 }
 
 enum EngineKind {
+  local('Hy-MT3 · 이 PC에 내장'),
   mock('모의 엔진 (테스트용)'),
   llamaServer('Hy-MT3 · llama-server');
 
@@ -27,11 +29,14 @@ enum EngineKind {
 
 /// 앱 전체 상태: 설정 + 단어장 + 번역기. SharedPreferences 에 저장한다.
 class AppState extends ChangeNotifier {
-  AppState(this._prefs) {
+  AppState(this._prefs, {LocalLlama? local}) : local = local ?? LocalLlama() {
     _load();
   }
 
   final SharedPreferences _prefs;
+
+  /// 내장 번역 엔진 (Windows 설치본).
+  final LocalLlama local;
 
   Lang myLang = Lang.ko;
   Lang partnerLang = Lang.zh;
@@ -52,7 +57,10 @@ class AppState extends ChangeNotifier {
     partnerLang = Lang.fromCode(_prefs.getString('partnerLang')) ?? Lang.zh;
     toMeOutput = OutputMode.values.asNameMap()[_prefs.getString('toMeOutput')] ?? OutputMode.text;
     toPartnerOutput = OutputMode.values.asNameMap()[_prefs.getString('toPartnerOutput')] ?? OutputMode.both;
-    engineKind = EngineKind.values.asNameMap()[_prefs.getString('engineKind')] ?? EngineKind.mock;
+    engineKind =
+        EngineKind.values.asNameMap()[_prefs.getString('engineKind')] ??
+        (local.supported ? EngineKind.local : EngineKind.mock);
+    if (engineKind == EngineKind.local && !local.supported) engineKind = EngineKind.mock;
     serverUrl = _prefs.getString('serverUrl') ?? serverUrl;
     try {
       glossary = GlossaryEntry.decodeAll(_prefs.getString('glossary') ?? '');
@@ -61,8 +69,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  TranslationEngine _buildEngine() =>
-      engineKind == EngineKind.llamaServer ? LlamaServerEngine(baseUrl: serverUrl) : MockEngine();
+  TranslationEngine _buildEngine() => switch (engineKind) {
+    EngineKind.local => LocalEngine(local),
+    EngineKind.llamaServer => LlamaServerEngine(baseUrl: serverUrl),
+    EngineKind.mock => MockEngine(),
+  };
 
   Future<void> update({
     Lang? partnerLang,

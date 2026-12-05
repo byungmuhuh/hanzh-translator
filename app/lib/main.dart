@@ -1,13 +1,27 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/settings.dart';
 import 'ui/home.dart';
 
+// ignore: unused_element
+AppLifecycleListener? _exitListener;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  runApp(HanzhApp(state: AppState(prefs)));
+  final state = AppState(prefs);
+  // 앱을 닫을 때 내장 번역 엔진도 끈다.
+  _exitListener = AppLifecycleListener(
+    onExitRequested: () async {
+      await state.local.stop();
+      return AppExitResponse.exit;
+    },
+    onDetach: () => state.local.stop(),
+  );
+  runApp(HanzhApp(state: state));
 }
 
 class HanzhApp extends StatelessWidget {
