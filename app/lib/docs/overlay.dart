@@ -18,7 +18,13 @@ Future<ui.Image> decodeImage(Uint8List bytes) async {
   return (await codec.getNextFrame()).image;
 }
 
-Future<Uint8List> renderOverlay(ui.Image src, List<OverlayItem> items) async {
+/// [locale] 은 번역문 언어: 같은 한자라도 중국어·한국어 글꼴이 달라서 알맞은 글꼴을 고르게 한다.
+Future<Uint8List> renderOverlay(ui.Image src, List<OverlayItem> items, {Locale? locale}) async {
+  final fallback = switch (locale?.languageCode) {
+    'zh' => const ['Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'SimHei'],
+    'ko' => const ['Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Apple SD Gothic Neo'],
+    _ => const ['Segoe UI', 'Roboto', 'Arial'],
+  };
   final rgba = (await src.toByteData(format: ui.ImageByteFormat.rawRgba))!;
   final w = src.width, h = src.height;
 
@@ -64,7 +70,7 @@ Future<Uint8List> renderOverlay(ui.Image src, List<OverlayItem> items) async {
       tp = TextPainter(
         text: TextSpan(
           text: it.text,
-          style: TextStyle(color: fg, fontSize: size, height: 1.15),
+          style: TextStyle(color: fg, fontSize: size, height: 1.15, locale: locale, fontFamilyFallback: fallback),
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: math.max(r.width, 10));

@@ -7,6 +7,9 @@ import '../docs/ocr.dart';
 import '../docs/ooxml.dart';
 import '../docs/overlay.dart';
 import '../docs/pdf_translate.dart';
+
+import 'package:pdfrx/pdfrx.dart';
+
 import 'home.dart';
 
 /// 문서·이미지 번역: Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP).
@@ -35,6 +38,8 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
   List<Uint8List> _previews = [];
   List<(String, String)> _pairs = [];
   String? _error;
+  String? _note;
+  int _alreadyTarget = 0;
 
   _Kind? _kindOf(String name) {
     final n = name.toLowerCase();
@@ -63,15 +68,60 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
       _previews = [];
       _pairs = [];
       _error = null;
+      _note = null;
       _status = '';
     });
+    await _guessDirection(kind, bytes);
+  }
+
+  /// 파일 글자를 조금 읽어 원문 언어를 짐작하고, 이미 목표 언어면 방향을 바꿔 준다.
+  Future<void> _guessDirection(_Kind kind, Uint8List bytes) async {
+    String sample = '';
+    try {
+      switch (kind) {
+        case _Kind.docx || _Kind.pptx:
+          sample = OfficeTranslator.extract(
+            bytes,
+            kind == _Kind.docx ? OfficeKind.docx : OfficeKind.pptx,
+          ).take(80).join('\n');
+        case _Kind.pdf:
+          final doc = await PdfDocument.openData(bytes);
+          try {
+            for (final page in doc.pages.take(2)) {
+              sample += (await page.loadStructuredText(ensureLoaded: true)).fullText;
+            }
+          } finally {
+            await doc.dispose();
+          }
+        case _Kind.image:
+          return; // 문자 인식 전에는 알 수 없다
+      }
+    } catch (_) {
+      return;
+    }
+    final src = dominantLang(sample);
+    if (src == null || !mounted) return;
+    final app = AppScope.of(context);
+    if (src == _to) {
+      final to = src == Lang.ko ? app.partnerLang : Lang.ko;
+      setState(() {
+        _to = to;
+        _note = '${src.koName} 문서로 보여서 번역할 언어를 ${to.koName}(으)로 바꿨습니다. 다른 언어가 필요하면 위에서 고르세요.';
+      });
+    } else {
+      setState(() => _note = '${src.koName} 문서로 보입니다 → ${_to.koName}(으)로 번역합니다.');
+    }
   }
 
   /// 문단 하나 번역. 이미 목표 언어면 null (그대로 둠).
   Future<String?> _translateBlock(String text) async {
     final app = AppScope.of(context);
     final src = _from ?? detectLang(text);
-    if (src == _to || text.trim().isEmpty) return null;
+    if (text.trim().isEmpty) return null;
+    if (src == _to) {
+      _alreadyTarget++;
+      return null;
+    }
     // 숫자·기호만 있는 조각은 번역하지 않는다.
     if (!RegExp(r'[A-Za-zㄱ-힣一-鿿]').hasMatch(text)) return null;
     final r = await app.translator.translate(text, from: src, to: _to);
@@ -88,18 +138,25 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
       _result = null;
       _previews = [];
       _pairs = [];
+      _alreadyTarget = 0;
     });
+    final ocrLangs = _from == null ? null : [_ocrTag(_from!)];
+    final locale = Locale(_to.name, _to.locale.split('-').last);
     try {
       switch (kind) {
         case _Kind.docx || _Kind.pptx:
           final pairs = <(String, String)>[];
-          final out = await OfficeTranslator.translate(bytes, kind == _Kind.docx ? OfficeKind.docx : OfficeKind.pptx, (
-            t,
-          ) async {
-            final r = await _translateBlock(t) ?? t;
-            if (r != t) pairs.add((t, r));
-            return r;
-          }, onProgress: (d, n) => _setProgress('문단 $d / $n', n == 0 ? 1 : d / n));
+          final out = await OfficeTranslator.translate(
+            bytes,
+            kind == _Kind.docx ? OfficeKind.docx : OfficeKind.pptx,
+            (t) async {
+              final r = await _translateBlock(t) ?? t;
+              if (r != t) pairs.add((t, r));
+              return r;
+            },
+            onProgress: (d, n) => _setProgress('문단 $d / $n', n == 0 ? 1 : d / n),
+            target: _to,
+          );
           _result = out;
           _pairs = pairs;
         case _Kind.pdf:
@@ -107,6 +164,9 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
             bytes,
             _translateBlock,
             onPage: (p, n) => _setProgress('페이지 $p / $n', (p - 1) / n),
+            ocrLangs: ocrLangs,
+            ocrStrict: ocrLangs != null,
+            locale: locale,
           );
           _result = out;
           _previews = pages.map((p) => p.png).toList();
@@ -116,16 +176,27 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
           if (!ocr.available) throw Exception(ocr.unavailableReason);
           _setProgress('문자 인식 중', null);
           final img = await decodeImage(bytes);
-          final r = await translateImage(img, (t) async {
-            _setProgress('번역 중', null);
-            return _translateBlock(t);
-          }, ocr: ocr);
+          final r = await translateImage(
+            img,
+            (t) async {
+              _setProgress('번역 중', null);
+              return _translateBlock(t);
+            },
+            ocr: ocr,
+            ocrLangs: ocrLangs,
+            ocrStrict: ocrLangs != null,
+            locale: locale,
+          );
           img.dispose();
           _result = r.png;
           _previews = [r.png];
           _pairs = r.pairs;
       }
-      _status = _pairs.isEmpty ? '번역할 글자를 찾지 못했습니다.' : '완료: ${_pairs.length}개 문단 번역';
+      _status = _pairs.isNotEmpty
+          ? '완료: ${_pairs.length}개 문단 번역'
+          : _alreadyTarget > 0
+          ? '글자가 이미 ${_to.koName}입니다. 위의 "번역할 언어"를 다른 언어로 바꾸고 다시 번역하세요.'
+          : '번역할 글자를 찾지 못했습니다.';
     } catch (e) {
       _error = '$e'.replaceFirst('Exception: ', '');
     } finally {
@@ -179,20 +250,6 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
               icon: const Icon(Icons.upload_file),
               label: const Text('파일 선택'),
             ),
-            DropdownButton<Lang?>(
-              value: _from,
-              items: [
-                const DropdownMenuItem(value: null, child: Text('언어 감지')),
-                for (final l in Lang.values) DropdownMenuItem(value: l, child: Text(l.koName)),
-              ],
-              onChanged: _busy ? null : (l) => setState(() => _from = l),
-            ),
-            const Icon(Icons.arrow_forward),
-            DropdownButton<Lang>(
-              value: _to,
-              items: [for (final l in Lang.values) DropdownMenuItem(value: l, child: Text(l.koName))],
-              onChanged: _busy ? null : (l) => setState(() => _to = l ?? _to),
-            ),
             FilledButton.icon(
               onPressed: _busy || _bytes == null ? null : _run,
               icon: const Icon(Icons.translate),
@@ -202,6 +259,46 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
               FilledButton.tonalIcon(onPressed: _save, icon: const Icon(Icons.save_alt), label: const Text('저장')),
           ],
         ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('번역할 언어', style: TextStyle(fontWeight: FontWeight.w600)),
+            for (final l in Lang.values)
+              ChoiceChip(
+                label: Text(l.koName),
+                selected: _to == l,
+                showCheckmark: false,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() {
+                        _to = l;
+                        _note = null;
+                      }),
+              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('원문 언어  '),
+                DropdownButton<Lang?>(
+                  value: _from,
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('자동 감지')),
+                    for (final l in Lang.values) DropdownMenuItem(value: l, child: Text(l.koName)),
+                  ],
+                  onChanged: _busy ? null : (l) => setState(() => _from = l),
+                ),
+              ],
+            ),
+          ],
+        ),
+        Text(
+          '중국어·영어 → 한국어는 물론, 한국어 문서·이미지를 중국어·영어로도 번역합니다. 문단마다 언어를 알아서 판별합니다.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (_note != null) Text(_note!, style: TextStyle(color: cs.primary)),
         const SizedBox(height: 8),
         Text(
           _name == null ? 'Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP)를 선택하세요.' : '파일: $_name',
@@ -240,3 +337,21 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
     );
   }
 }
+
+/// 글자 수로 가장 많이 쓰인 언어 (한글·한자·영문자). 글자가 너무 적으면 null.
+Lang? dominantLang(String text) {
+  final ko = RegExp(r'[가-힣]').allMatches(text).length;
+  final zh = RegExp(r'[一-鿿]').allMatches(text).length;
+  final latin = RegExp(r'[A-Za-z]').allMatches(text).length;
+  final en = latin ~/ 4; // 영어는 단어 하나에 글자가 여럿
+  if (ko + zh + latin < 10) return null;
+  if (ko >= zh && ko >= en) return Lang.ko;
+  if (zh >= en) return Lang.zh;
+  return Lang.en;
+}
+
+String _ocrTag(Lang l) => switch (l) {
+  Lang.ko => 'ko',
+  Lang.zh => 'zh-Hans-CN',
+  Lang.en => 'en-US',
+};

@@ -13,8 +13,13 @@ class OcrEngine {
   String get unavailableReason =>
       Platform.isWindows ? '' : '이미지 문자 인식은 지금은 Windows 에서만 됩니다 (폰은 다음 단계에서 PaddleOCR 로 추가).';
 
-  /// [langs] 를 차례로 시도해 가장 많이 읽힌 결과를 쓴다. 예: ['zh-Hans-CN', 'ko', 'en-US']
-  Future<List<TextLine>> recognize(Uint8List image, {List<String> langs = const ['zh-Hans-CN', 'ko', 'en-US']}) async {
+  /// [langs] 를 차례로 시도해 그 언어 글자가 가장 많이 읽힌 결과를 쓴다. 예: ['zh-Hans-CN', 'ko', 'en-US']
+  /// [strict] 이면 [langs] 중 이 PC 에 없는 OCR 언어가 있을 때 바로 알려 준다 (원문 언어를 직접 고른 경우).
+  Future<List<TextLine>> recognize(
+    Uint8List image, {
+    List<String> langs = const ['zh-Hans-CN', 'ko', 'en-US'],
+    bool strict = false,
+  }) async {
     if (!available) throw UnsupportedError(unavailableReason);
     final dir = await Directory.systemTemp.createTemp('hanzh_ocr');
     try {
@@ -45,7 +50,11 @@ class OcrEngine {
           '설치된 OCR 언어: ${j['available']}',
         );
       }
-      // 글자 수가 가장 많은 언어 결과 선택
+      final got = {for (final r in results) r['lang'] as String};
+      final missing = langs.where((l) => !got.contains(l)).toList();
+      if (strict && missing.isNotEmpty) throw Exception(_missingMessage(missing, j['available']));
+      // 그 언어 엔진이 '자기 글자'를 가장 많이 읽은 결과를 고른다.
+      // (중국어 엔진은 한글 이미지도 엉뚱한 한자로 읽어 내므로 글자 수만 세면 안 된다)
       List<TextLine> best = [];
       var bestScore = -1;
       for (final res in results) {
@@ -61,12 +70,13 @@ class OcrEngine {
               ),
             ),
         ];
-        final score = lines.fold<int>(0, (s, l) => s + l.text.replaceAll(' ', '').length);
+        final score = lines.fold<int>(0, (s, l) => s + ocrScriptScore(res['lang'] as String, l.text));
         if (score > bestScore) {
           bestScore = score;
           best = lines;
         }
       }
+      if (bestScore <= 0 && missing.isNotEmpty) throw Exception(_missingMessage(missing, j['available']));
       return best;
     } finally {
       try {
@@ -74,6 +84,27 @@ class OcrEngine {
       } catch (_) {}
     }
   }
+}
+
+String _missingMessage(List<String> missing, Object? available) {
+  String name(String t) => switch (t) {
+    'ko' => '한국어',
+    'zh-Hans-CN' => '중국어(간체)',
+    _ => '영어',
+  };
+  return '이 PC 에 ${missing.map(name).join('·')} 문자 인식(OCR)이 설치되어 있지 않습니다. '
+      'Windows 설정 → 시간 및 언어 → 언어 및 지역 → 언어 추가에서 ${missing.map(name).join('·')}를 추가하세요 '
+      '(표시 언어로 바꿀 필요는 없음). 설치된 OCR 언어: $available';
+}
+
+/// OCR 결과 점수: 엔진 언어의 글자만 센다. 한글·한자는 영문자보다 정보가 많아 2배.
+int ocrScriptScore(String tag, String text) {
+  final n = switch (tag) {
+    'ko' => RegExp(r'[가-힣]').allMatches(text).length * 2,
+    'zh-Hans-CN' => RegExp(r'[一-鿿]').allMatches(text).length * 2,
+    _ => RegExp(r'[A-Za-z]').allMatches(text).length,
+  };
+  return n;
 }
 
 const _script = r'''

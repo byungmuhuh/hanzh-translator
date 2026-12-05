@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
+import '../core/lang.dart';
+
 /// Word(.docx)·PowerPoint(.pptx) 번역.
 /// 파일 안 XML 의 문단(w:p / a:p) 글자만 바꾸고 나머지(서식·표·그림·레이아웃)는 그대로 둔다.
 /// 한 문단 안에 서식이 여러 개면 번역문은 첫 서식으로 들어간다.
@@ -40,6 +42,7 @@ class OfficeTranslator {
     OfficeKind kind,
     TranslateFn translate, {
     ProgressFn? onProgress,
+    Lang? target,
   }) async {
     final arc = ZipDecoder().decodeBytes(bytes);
     final docs = <String, XmlDocument>{};
@@ -59,7 +62,10 @@ class OfficeTranslator {
     }
     onProgress?.call(unique.length, unique.length);
     for (final p in paras) {
-      p.replace(done[p.text] ?? p.text);
+      final out = done[p.text] ?? p.text;
+      p.replace(out);
+      // 번역된 문단은 글자 언어·글꼴을 목표 언어로 (한국어 글꼴엔 간체자가 없는 경우가 많다).
+      if (target != null && out != p.original) p.setLanguage(target);
     }
 
     final out = Archive();
@@ -98,10 +104,77 @@ class OfficeTranslator {
 }
 
 class _Para {
-  _Para(this.ts);
+  _Para(this.ts) : original = ts.map((t) => t.innerText).join();
   final List<XmlElement> ts;
+  final String original;
 
   String get text => ts.map((t) => t.innerText).join();
+
+  /// 번역문이 들어간 첫 글자 묶음(run)의 언어 표시와 동아시아 글꼴을 바꾼다.
+  void setLanguage(Lang to) {
+    final run = ts.first.parent;
+    if (run is! XmlElement) return;
+    if (ts.first.name.prefix == 'w') {
+      _wordRun(run, to);
+    } else {
+      _slideRun(run, to);
+    }
+  }
+
+  static XmlElement _child(XmlElement parent, String qname, {int? at, List<String> before = const []}) {
+    for (final c in parent.childElements) {
+      if (c.name.qualified == qname) return c;
+    }
+    final e = XmlElement(XmlName(qname));
+    if (at != null) {
+      parent.children.insert(at, e);
+      return e;
+    }
+    final i = parent.children.indexWhere((c) => c is XmlElement && before.contains(c.name.qualified));
+    if (i < 0) {
+      parent.children.add(e);
+    } else {
+      parent.children.insert(i, e);
+    }
+    return e;
+  }
+
+  static void _wordRun(XmlElement run, Lang to) {
+    final rPr = _child(run, 'w:rPr', at: 0);
+    final fonts = _child(rPr, 'w:rFonts', at: 0);
+    final lang = _child(rPr, 'w:lang', before: const ['w:eastAsianLayout', 'w:specVanish', 'w:oMath']);
+    switch (to) {
+      case Lang.zh:
+        fonts.removeAttribute('w:eastAsiaTheme');
+        fonts.setAttribute('w:eastAsia', 'Microsoft YaHei');
+        lang.setAttribute('w:eastAsia', 'zh-CN');
+      case Lang.ko:
+        fonts.removeAttribute('w:eastAsiaTheme');
+        fonts.setAttribute('w:eastAsia', '맑은 고딕');
+        lang.setAttribute('w:eastAsia', 'ko-KR');
+      case Lang.en:
+        lang.setAttribute('w:val', 'en-US');
+    }
+  }
+
+  static void _slideRun(XmlElement run, Lang to) {
+    final rPr = _child(run, 'a:rPr', at: 0);
+    rPr.setAttribute('lang', to.locale.replaceAll('_', '-'));
+    rPr.removeAttribute('altLang');
+    final face = switch (to) {
+      Lang.zh => 'Microsoft YaHei',
+      Lang.ko => '맑은 고딕',
+      Lang.en => null,
+    };
+    if (face == null) return;
+    // 스키마 순서: ... latin, ea, cs, sym, hlinkClick ...
+    final ea = _child(
+      rPr,
+      'a:ea',
+      before: const ['a:cs', 'a:sym', 'a:hlinkClick', 'a:hlinkMouseOver', 'a:rtl', 'a:extLst'],
+    );
+    ea.setAttribute('typeface', face);
+  }
 
   void replace(String translated) {
     ts.first.innerText = translated;

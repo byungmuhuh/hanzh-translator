@@ -25,12 +25,17 @@ Future<PageResult> translateImage(
   List<TextLine>? lines,
   OcrEngine? ocr,
   Uint8List? pngForOcr,
+  List<String>? ocrLangs,
+  bool ocrStrict = false,
+  ui.Locale? locale,
 }) async {
   var src = lines;
   if (src == null) {
     final engine = ocr ?? OcrEngine();
     final bytes = pngForOcr ?? (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
-    src = await engine.recognize(bytes);
+    src = ocrLangs == null
+        ? await engine.recognize(bytes)
+        : await engine.recognize(bytes, langs: ocrLangs, strict: ocrStrict);
   }
   final blocks = groupIntoBlocks(src);
   final items = <OverlayItem>[];
@@ -42,7 +47,7 @@ Future<PageResult> translateImage(
     items.add(OverlayItem(b.rect, out, lineHeight: b.lineHeight));
     pairs.add((t, out));
   }
-  return PageResult(await renderOverlay(image, items), pairs);
+  return PageResult(await renderOverlay(image, items, locale: locale), pairs);
 }
 
 /// PDF: 페이지마다 글자 위치를 읽어(없으면 OCR) 번역문을 덮어 그린 새 PDF 를 만든다.
@@ -51,6 +56,9 @@ Future<(Uint8List, List<PageResult>)> translatePdf(
   BlockTranslateFn translate, {
   void Function(int page, int pages)? onPage,
   double scale = 2.0,
+  List<String>? ocrLangs,
+  bool ocrStrict = false,
+  ui.Locale? locale,
 }) async {
   final doc = await PdfDocument.openData(bytes);
   final out = pw.Document();
@@ -74,7 +82,14 @@ Future<(Uint8List, List<PageResult>)> translatePdf(
         ]);
       }
       // 글자 정보가 없으면 스캔본 → OCR
-      final r = await translateImage(image, translate, lines: lines);
+      final r = await translateImage(
+        image,
+        translate,
+        lines: lines,
+        ocrLangs: ocrLangs,
+        ocrStrict: ocrStrict,
+        locale: locale,
+      );
       image.dispose();
       results.add(r);
       out.addPage(
