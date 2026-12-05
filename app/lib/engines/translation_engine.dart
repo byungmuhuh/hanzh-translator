@@ -132,7 +132,7 @@ class LocalEngine implements TranslationEngine {
   final LlamaServerEngine _http;
 
   @override
-  String get name => 'Hy-MT3 (이 PC 내장)';
+  String get name => 'Hy-MT3 (기기 내장)';
 
   @override
   Future<String?> healthCheck() async {

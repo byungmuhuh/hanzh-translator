@@ -5,6 +5,8 @@ class LocalLlama {
   final int port;
 
   bool get supported => false;
+  bool get canOpenModelDir => false;
+  Future<void> init() async {}
   String? get serverExe => null;
   Future<String> modelDir() async => '';
   Future<String?> findModel() async => null;

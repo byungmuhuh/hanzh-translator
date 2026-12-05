@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 모델 다운로드, 기기 안 번역 엔진(127.0.0.1) 접속 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="hanzh_translator"
+        android:label="한중 통번역"
+        android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

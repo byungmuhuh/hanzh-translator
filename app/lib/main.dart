@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/settings.dart';
+import 'engines/local_llama.dart';
 import 'ui/home.dart';
 
 // ignore: unused_element
@@ -12,7 +13,9 @@ AppLifecycleListener? _exitListener;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  final state = AppState(prefs);
+  final local = LocalLlama();
+  await local.init();
+  final state = AppState(prefs, local: local);
   // 앱을 닫을 때 내장 번역 엔진도 끈다.
   _exitListener = AppLifecycleListener(
     onExitRequested: () async {

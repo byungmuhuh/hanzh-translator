@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
-/// Windows 설치본: 앱 폴더\llama\llama-server.exe 를 띄우고 모델은 %APPDATA% 아래에 둔다.
+/// 기기 안 번역 엔진.
+/// - Windows: 앱 폴더\llama\llama-server.exe
+/// - Android: APK 의 네이티브 라이브러리 폴더에 든 libllama_server.so (실행 파일)
+/// 모델은 앱 데이터 폴더(models) 에 받는다.
 class LocalLlama {
   LocalLlama({this.port = 18080, this.size = '1.8B', this.quant = 'Q4_K_M'});
 
@@ -20,12 +24,38 @@ class LocalLlama {
 
   String get baseUrl => 'http://127.0.0.1:$port';
 
+  String? _androidExe;
+
+  /// 앱 시작 때 한 번 호출 (Android 는 실행 파일 위치를 네이티브 쪽에 물어봐야 한다).
+  Future<void> init() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final dir = await const MethodChannel('hanzh/native').invokeMethod<String>('nativeLibraryDir');
+      // 최신 폰(ARM dotprod 지원)은 빠른 버전, 아니면 기본 버전.
+      var dotprod = false;
+      try {
+        dotprod = File('/proc/cpuinfo').readAsStringSync().contains('asimddp');
+      } catch (_) {}
+      for (final name in [if (dotprod) 'libllama_server.so', 'libllama_server_basic.so']) {
+        final exe = File('$dir/$name');
+        if (exe.existsSync()) {
+          _androidExe = exe.path;
+          break;
+        }
+      }
+    } catch (_) {}
+  }
+
   String? get serverExe {
+    if (Platform.isAndroid) return _androidExe;
     if (!Platform.isWindows) return null;
     final dir = File(Platform.resolvedExecutable).parent.path;
     final exe = File('$dir\\llama\\llama-server.exe');
     return exe.existsSync() ? exe.path : null;
   }
+
+  /// 모델 폴더를 탐색기로 열 수 있는지 (Windows 만).
+  bool get canOpenModelDir => Platform.isWindows;
 
   bool get supported => serverExe != null;
 

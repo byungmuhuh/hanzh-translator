@@ -126,7 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(),
         const _Section('정보'),
         const ListTile(
-          title: Text('한중 통번역 0.2.0'),
+          title: Text('한중 통번역 0.3.0'),
           subtitle: Text('번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper (예정) · 모두 기기 안에서 처리'),
         ),
       ],
@@ -233,19 +233,21 @@ class _LocalModelCardState extends State<_LocalModelCard> {
                 if (_model == null && !_downloading)
                   FilledButton.icon(onPressed: _download, icon: const Icon(Icons.download), label: const Text('모델 받기')),
                 if (_downloading) OutlinedButton(onPressed: local.cancelDownload, child: const Text('취소')),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    await local.openModelDir();
-                    await _refresh();
-                  },
-                  icon: const Icon(Icons.folder_open),
-                  label: const Text('모델 폴더 열기'),
-                ),
+                if (local.canOpenModelDir)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await local.openModelDir();
+                      await _refresh();
+                    },
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('모델 폴더 열기'),
+                  ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              '중국에서 VPN 없이도 hf-mirror · ModelScope 로 받습니다. 직접 받은 .gguf 파일을 모델 폴더에 넣어도 됩니다.',
+              '중국에서 VPN 없이도 hf-mirror · ModelScope 로 받습니다.'
+              '${local.canOpenModelDir ? ' 직접 받은 .gguf 파일을 모델 폴더에 넣어도 됩니다.' : ' 와이파이에서 받으세요.'}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

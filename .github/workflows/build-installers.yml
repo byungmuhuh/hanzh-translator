@@ -1,0 +1,211 @@
+# 설치 파일 자동 빌드: Windows(setup.exe) + Android(APK).
+# main 에 push 할 때마다 테스트 → 빌드 → GitHub Releases 의 "v<앱 버전>" 에 올린다.
+# 앱 버전(app/pubspec.yaml 의 version)을 올리면 새 Release, 같으면 파일만 교체.
+name: 설치 파일 빌드
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows 설치 프로그램
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 버전 읽기
+        id: ver
+        run: |
+          $v = Get-Content tools/setup/versions.json -Raw | ConvertFrom-Json
+          $appVer = (Select-String -Path app/pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          "flutter=$($v.flutter)" >> $env:GITHUB_OUTPUT
+          "llama=$($v.llamaCppTag)" >> $env:GITHUB_OUTPUT
+          "app=$appVer" >> $env:GITHUB_OUTPUT
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.ver.outputs.flutter }}
+          channel: stable
+          cache: true
+
+      - name: 패키지 받기 · 테스트
+        working-directory: app
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Windows 앱 빌드
+        working-directory: app
+        run: flutter build windows --release
+
+      - name: 번역 엔진(llama.cpp) 넣기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $pinned = '${{ steps.ver.outputs.llama }}'
+          $rels = if ($pinned) { @(gh api "repos/ggml-org/llama.cpp/releases/tags/$pinned" | ConvertFrom-Json) }
+                  else { gh api 'repos/ggml-org/llama.cpp/releases?per_page=30' | ConvertFrom-Json }
+          # Windows x64 CPU 빌드 zip (cuda·vulkan·sycl·hip·arm64 제외)
+          $asset = $null; $tag = $null
+          foreach ($r in $rels) {
+            $asset = $r.assets | Where-Object {
+              $_.name -match 'win' -and $_.name -match 'x64' -and $_.name -match 'cpu' -and $_.name -like '*.zip' -and
+              $_.name -notmatch 'cuda|vulkan|sycl|hip|arm64|cudart'
+            } | Select-Object -First 1
+            if ($asset) { $tag = $r.tag_name; break }
+            Write-Host "$($r.tag_name): 맞는 파일 없음 → $(($r.assets.name) -join ', ')"
+          }
+          if (-not $asset) { throw 'Windows CPU 용 llama.cpp 파일을 찾지 못함' }
+          Write-Host "llama.cpp $tag / $($asset.name)"
+          New-Item -ItemType Directory -Force llama-dl | Out-Null
+          gh release download $tag --repo ggml-org/llama.cpp --pattern $asset.name --dir llama-dl
+          if ($LASTEXITCODE -ne 0) { throw 'llama.cpp 다운로드 실패' }
+          $dest = 'app/build/windows/x64/runner/Release/llama'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Expand-Archive (Get-ChildItem llama-dl/*.zip)[0].FullName -DestinationPath $dest -Force
+          # zip 안에 폴더가 한 겹 더 있으면 꺼낸다
+          $exe = Get-ChildItem $dest -Recurse -Filter llama-server.exe | Select-Object -First 1
+          if (-not $exe) { throw 'llama-server.exe 없음' }
+          if ($exe.DirectoryName -ne (Resolve-Path $dest).Path) { Copy-Item "$($exe.DirectoryName)\*" $dest -Recurse -Force }
+          $tag | Out-File "$dest/TAG.txt" -Encoding ascii
+
+      - name: Visual C++ 런타임 넣기
+        run: |
+          $dest = 'app/build/windows/x64/runner/Release'
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$f" $dest -Force
+            Copy-Item "$env:WINDIR\System32\$f" "$dest/llama" -Force
+          }
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $defs = @("/DAppVersion=${{ steps.ver.outputs.app }}")
+          if (Test-Path 'C:\Program Files (x86)\Inno Setup 6\Languages\Korean.isl') { $defs += '/DKOREAN' }
+          & $iscc @defs installer/hanzh.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 실패 $LASTEXITCODE" }
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HanzhTranslator-Setup
+          path: dist/*.exe
+
+
+  android:
+    name: Android 설치 파일 (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 버전 읽기
+        id: ver
+        run: |
+          echo "flutter=$(jq -r .flutter tools/setup/versions.json)" >> $GITHUB_OUTPUT
+          echo "llama=$(jq -r .llamaCppTag tools/setup/versions.json)" >> $GITHUB_OUTPUT
+          echo "app=$(grep -oP '^version:\s*\K[0-9.]+' app/pubspec.yaml)" >> $GITHUB_OUTPUT
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.ver.outputs.flutter }}
+          channel: stable
+          cache: true
+
+      - name: 번역 엔진(llama-server) Android 용 빌드
+        run: |
+          set -e
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK: $NDK"
+          git clone --depth 1 --branch "${{ steps.ver.outputs.llama }}" https://github.com/ggml-org/llama.cpp llama-src
+          OUT=app/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$OUT"
+          # 두 가지로 빌드: 최신 폰용(dotprod, 빠름) / 오래된 폰용(기본)
+          for variant in fast:armv8.2-a+dotprod basic:armv8-a; do
+            name="${variant%%:*}"; arch="${variant#*:}"
+            cmake -S llama-src -B "build-$name" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+              -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF \
+              -DGGML_CPU_ARM_ARCH="$arch" \
+              -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF \
+              -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON
+            cmake --build "build-$name" --target llama-server -j "$(nproc)"
+            bin=$(find "build-$name" -name llama-server -type f | head -1)
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$bin"
+            if [ "$name" = fast ]; then cp "$bin" "$OUT/libllama_server.so"; else cp "$bin" "$OUT/libllama_server_basic.so"; fi
+          done
+          ls -la "$OUT"
+
+      - name: 서명 키 준비
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+            echo "ANDROID_KEYSTORE_PASSWORD=$KS_PW" >> $GITHUB_ENV
+          else
+            echo "::warning::서명 키(ANDROID_KEYSTORE_B64) 가 없어 디버그 키로 서명합니다. 새 버전 설치 시 기존 앱을 지워야 할 수 있습니다."
+          fi
+
+      - name: APK 빌드
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/HanzhTranslator-${{ steps.ver.outputs.app }}-android-arm64.apk"
+          ls -la ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HanzhTranslator-Android
+          path: dist/*.apk
+
+  release:
+    name: Releases 에 올리기
+    needs: [windows, android]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 게시
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ls -la dist
+          tag="v$(grep -oP '^version:\s*\K[0-9.]+' app/pubspec.yaml)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --target "${{ github.sha }}" --title "한중 통번역 $tag" --notes-file - <<'NOTES'
+          **Windows**: HanzhTranslator-Setup-*.exe 실행 → 설치
+          **Android (arm64)**: *-android-arm64.apk 를 폰에서 열어 설치 (출처를 알 수 없는 앱 허용 필요)
+
+          처음 실행 후 설정 → 번역 엔진 → "모델 받기" (한 번만, 약 1.1GB, 와이파이 권장)
+          NOTES
+          fi

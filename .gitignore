@@ -12,3 +12,6 @@ __pycache__/
 *.iml
 .DS_Store
 Thumbs.db
+
+# CI 에서 빌드해 넣는 Android 용 번역 엔진
+app/android/app/src/main/jniLibs/
