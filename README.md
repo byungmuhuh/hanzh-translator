@@ -13,6 +13,17 @@
 | 음성 출력 | 지금은 OS 기본 음성 → CosyVoice 2 | 기본 음성 동작 |
 | 회의 기록·수업 정리, 문서 번역 | | 다음 단계 |
 
+## 그냥 써 보기: Windows 설치 파일
+
+1. [Releases](https://github.com/byungmuhuh/hanzh-translator/releases/latest) 에서 `HanzhTranslator-Setup-x.y.z.exe` 를 받아 실행합니다
+   (관리자 권한 필요 없음. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**).
+2. 앱 → **설정 → 번역 엔진 "Hy-MT3 · 이 PC에 내장"** → **모델 받기** (처음 한 번, 약 1.1GB).
+   중국에서 VPN 이 없어도 hf-mirror · ModelScope 로 받습니다.
+3. 통역·번역 화면에서 사용합니다. 첫 번역은 엔진이 켜지느라 10~30초 걸립니다.
+
+설치 파일은 main 에 push 할 때마다 GitHub Actions 가 새로 만듭니다 (`.github/workflows/windows-installer.yml`).
+앱 버전(`app/pubspec.yaml` 의 version)을 올리면 새 Release 가 생기고, 같은 버전이면 설치 파일만 교체됩니다.
+
 ## 폴더
 
 ```
@@ -22,6 +33,7 @@ app/            Flutter 앱 (Android · iOS · Windows · 웹)
   lib/ui/         화면
 poc/            번역 품질 평가 (Hy-MT3 vs 도우바오)
 tools/          설치·업데이트·모델 스크립트
+installer/      Windows 설치 프로그램 (Inno Setup)
 models/         모델 파일 (GitHub에 안 올라감)
 docs/           기획서
 ```
