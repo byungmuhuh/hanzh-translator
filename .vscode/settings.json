@@ -1,0 +1,8 @@
+{
+  "dart.flutterSdkPath": "C:\\dev\\flutter",
+  "dart.lineLength": 120,
+  "[dart]": { "editor.rulers": [120], "editor.formatOnSave": true },
+  "files.eol": "\n",
+  "files.encoding": "utf8",
+  "python.defaultInterpreterPath": "${workspaceFolder}\\poc\\.venv\\Scripts\\python.exe"
+}

@@ -1,0 +1,14 @@
+# 모델 파일 (크기가 커서 GitHub에 올리지 않음 → tools\download-models.ps1 로 각 PC에서 받기)
+models/*
+!models/README.md
+
+# 평가 결과·가상환경
+poc/.venv/
+poc/results/
+__pycache__/
+
+# 편집기·OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

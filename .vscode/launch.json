@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "앱 (Windows)", "type": "dart", "request": "launch", "cwd": "app", "program": "lib/main.dart", "deviceId": "windows" },
+    { "name": "앱 (연결된 폰)", "type": "dart", "request": "launch", "cwd": "app", "program": "lib/main.dart" }
+  ]
+}

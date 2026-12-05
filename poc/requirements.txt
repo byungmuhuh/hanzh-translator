@@ -1,0 +1,5 @@
+# 번역 품질 평가용 (tools\setup\setup-windows.ps1 이 poc\.venv 에 설치)
+requests==2.32.5
+sacrebleu==2.5.1
+openpyxl==3.1.5
+# 신경망 평가 지표 COMET 은 용량이 커서(수 GB) 선택 설치: pip install unbabel-comet
