@@ -9,3 +9,4 @@
 *.xlsx binary
 *.gguf binary
 *.onnx binary
+*.iss text eol=crlf

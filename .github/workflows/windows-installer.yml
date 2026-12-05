@@ -88,11 +88,19 @@ jobs:
           name: HanzhTranslator-Setup
           path: dist/*.exe
 
-      - name: Releases 에 올리기 (태그일 때)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Releases 에 올리기 (main 또는 태그)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create '${{ github.ref_name }}' dist/*.exe --repo '${{ github.repository }}' `
-            --title "한중 통번역 ${{ github.ref_name }}" `
-            --notes "Windows 설치 파일. 다운로드 후 실행 → 설치 → 앱의 설정에서 '모델 받기'(처음 한 번, 약 1.1GB)."
+          # 앱 버전(pubspec.yaml 의 version)마다 Release 하나. 같은 버전이면 설치 파일만 새것으로 바꾼다.
+          $tag = "v${{ steps.ver.outputs.app }}"
+          gh release view $tag --repo '${{ github.repository }}' 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/*.exe --clobber --repo '${{ github.repository }}'
+          } else {
+            gh release create $tag dist/*.exe --repo '${{ github.repository }}' --target '${{ github.sha }}' `
+              --title "한중 통번역 $tag" `
+              --notes "Windows 설치 파일. 다운로드 후 실행 → 설치 → 앱의 설정에서 '모델 받기'(처음 한 번, 약 1.1GB)."
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release 업로드 실패' }
