@@ -11,7 +11,10 @@
 | 실시간 통역 / 문장 통역 화면 | 폰 위아래, 태블릿·Windows 좌우 | 화면 완료, 지금은 글자 입력 |
 | 음성 인식 | SenseVoice(중) / Whisper(한) · sherpa-onnx | 다음 단계 |
 | 음성 출력 | 지금은 OS 기본 음성 → CosyVoice 2 | 기본 음성 동작 |
-| 회의 기록·수업 정리, 문서 번역 | | 다음 단계 |
+| 문서 번역 Word(.docx)·PPT(.pptx) | 문단 글자만 교체, 서식·표·그림 유지 | 완료 |
+| 문서 번역 PDF | 글자 위치 읽기(없으면 OCR) → 같은 자리에 번역문 → PDF | 완료 |
+| 이미지 번역 | Windows 내장 OCR → 같은 자리에 번역문 → PNG (폰은 PaddleOCR 예정) | Windows 완료 |
+| 회의 기록·수업 정리 | | 다음 단계 |
 
 ## 그냥 써 보기: Windows 설치 파일
 
@@ -30,6 +33,7 @@
 app/            Flutter 앱 (Android · iOS · Windows · 웹)
   lib/core/       언어 감지, Hy-MT3 프롬프트, 단어장, 숫자 검증, 설정
   lib/engines/    번역 엔진(llama-server · 모의), 음성
+  lib/docs/       문서·이미지 번역 (docx·pptx·PDF·OCR)
   lib/ui/         화면
 poc/            번역 품질 평가 (Hy-MT3 vs 도우바오)
 tools/          설치·업데이트·모델 스크립트

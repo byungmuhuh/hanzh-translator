@@ -1,0 +1,242 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/lang.dart';
+import '../docs/ocr.dart';
+import '../docs/ooxml.dart';
+import '../docs/overlay.dart';
+import '../docs/pdf_translate.dart';
+import 'home.dart';
+
+/// 문서·이미지 번역: Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP).
+/// 번역 결과는 원본과 같은 형식으로 저장한다 (이미지는 PNG).
+class DocumentTranslateView extends StatefulWidget {
+  const DocumentTranslateView({super.key});
+
+  @override
+  State<DocumentTranslateView> createState() => _DocumentTranslateViewState();
+}
+
+enum _Kind { docx, pptx, pdf, image }
+
+class _DocumentTranslateViewState extends State<DocumentTranslateView> {
+  static const _exts = ['docx', 'pptx', 'pdf', 'png', 'jpg', 'jpeg', 'bmp'];
+
+  String? _name;
+  Uint8List? _bytes;
+  _Kind? _kind;
+  Lang? _from;
+  Lang _to = Lang.ko;
+  bool _busy = false;
+  String _status = '';
+  double? _progress;
+  Uint8List? _result;
+  List<Uint8List> _previews = [];
+  List<(String, String)> _pairs = [];
+  String? _error;
+
+  _Kind? _kindOf(String name) {
+    final n = name.toLowerCase();
+    if (n.endsWith('.docx')) return _Kind.docx;
+    if (n.endsWith('.pptx')) return _Kind.pptx;
+    if (n.endsWith('.pdf')) return _Kind.pdf;
+    if (RegExp(r'\.(png|jpe?g|bmp)$').hasMatch(n)) return _Kind.image;
+    return null;
+  }
+
+  Future<void> _pick() async {
+    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _exts);
+    if (files.isEmpty) return;
+    final f = files.first;
+    final kind = _kindOf(f.name);
+    if (kind == null) {
+      setState(() => _error = '지원하지 않는 형식입니다. (.doc / .ppt 는 Word·PowerPoint 에서 .docx / .pptx 로 저장한 뒤 넣어 주세요)');
+      return;
+    }
+    final bytes = await f.readAsBytes();
+    setState(() {
+      _name = f.name;
+      _bytes = bytes;
+      _kind = kind;
+      _result = null;
+      _previews = [];
+      _pairs = [];
+      _error = null;
+      _status = '';
+    });
+  }
+
+  /// 문단 하나 번역. 이미 목표 언어면 null (그대로 둠).
+  Future<String?> _translateBlock(String text) async {
+    final app = AppScope.of(context);
+    final src = _from ?? detectLang(text);
+    if (src == _to || text.trim().isEmpty) return null;
+    // 숫자·기호만 있는 조각은 번역하지 않는다.
+    if (!RegExp(r'[A-Za-zㄱ-힣一-鿿]').hasMatch(text)) return null;
+    final r = await app.translator.translate(text, from: src, to: _to);
+    return r.output;
+  }
+
+  Future<void> _run() async {
+    final bytes = _bytes, kind = _kind;
+    if (bytes == null || kind == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = null;
+      _result = null;
+      _previews = [];
+      _pairs = [];
+    });
+    try {
+      switch (kind) {
+        case _Kind.docx || _Kind.pptx:
+          final pairs = <(String, String)>[];
+          final out = await OfficeTranslator.translate(bytes, kind == _Kind.docx ? OfficeKind.docx : OfficeKind.pptx, (
+            t,
+          ) async {
+            final r = await _translateBlock(t) ?? t;
+            if (r != t) pairs.add((t, r));
+            return r;
+          }, onProgress: (d, n) => _setProgress('문단 $d / $n', n == 0 ? 1 : d / n));
+          _result = out;
+          _pairs = pairs;
+        case _Kind.pdf:
+          final (out, pages) = await translatePdf(
+            bytes,
+            _translateBlock,
+            onPage: (p, n) => _setProgress('페이지 $p / $n', (p - 1) / n),
+          );
+          _result = out;
+          _previews = pages.map((p) => p.png).toList();
+          _pairs = [for (final p in pages) ...p.pairs];
+        case _Kind.image:
+          final ocr = OcrEngine();
+          if (!ocr.available) throw Exception(ocr.unavailableReason);
+          _setProgress('문자 인식 중', null);
+          final img = await decodeImage(bytes);
+          final r = await translateImage(img, (t) async {
+            _setProgress('번역 중', null);
+            return _translateBlock(t);
+          }, ocr: ocr);
+          img.dispose();
+          _result = r.png;
+          _previews = [r.png];
+          _pairs = r.pairs;
+      }
+      _status = _pairs.isEmpty ? '번역할 글자를 찾지 못했습니다.' : '완료: ${_pairs.length}개 문단 번역';
+    } catch (e) {
+      _error = '$e'.replaceFirst('Exception: ', '');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  void _setProgress(String status, double? p) {
+    if (!mounted) return;
+    setState(() {
+      _status = status;
+      _progress = p;
+    });
+  }
+
+  String get _outName {
+    final name = _name ?? 'translated';
+    final dot = name.lastIndexOf('.');
+    final base = dot > 0 ? name.substring(0, dot) : name;
+    final ext = _kind == _Kind.image ? 'png' : (dot > 0 ? name.substring(dot + 1) : 'bin');
+    return '${base}_${_to.name}.$ext';
+  }
+
+  Future<void> _save() async {
+    final r = _result;
+    if (r == null) return;
+    final uri = await FilePicker.saveFile(fileName: _outName, bytes: r);
+    if (uri != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('저장했습니다: ${uri.toFilePath()}')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pick,
+              icon: const Icon(Icons.upload_file),
+              label: const Text('파일 선택'),
+            ),
+            DropdownButton<Lang?>(
+              value: _from,
+              items: [
+                const DropdownMenuItem(value: null, child: Text('언어 감지')),
+                for (final l in Lang.values) DropdownMenuItem(value: l, child: Text(l.koName)),
+              ],
+              onChanged: _busy ? null : (l) => setState(() => _from = l),
+            ),
+            const Icon(Icons.arrow_forward),
+            DropdownButton<Lang>(
+              value: _to,
+              items: [for (final l in Lang.values) DropdownMenuItem(value: l, child: Text(l.koName))],
+              onChanged: _busy ? null : (l) => setState(() => _to = l ?? _to),
+            ),
+            FilledButton.icon(
+              onPressed: _busy || _bytes == null ? null : _run,
+              icon: const Icon(Icons.translate),
+              label: const Text('번역'),
+            ),
+            if (_result != null)
+              FilledButton.tonalIcon(onPressed: _save, icon: const Icon(Icons.save_alt), label: const Text('저장')),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _name == null ? 'Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP)를 선택하세요.' : '파일: $_name',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        if (_busy || _status.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          if (_busy) LinearProgressIndicator(value: _progress),
+          Text(_status),
+        ],
+        if (_error != null) Text(_error!, style: TextStyle(color: cs.error)),
+        for (final p in _previews) ...[
+          const SizedBox(height: 12),
+          DecoratedBox(
+            decoration: BoxDecoration(border: Border.all(color: cs.outlineVariant)),
+            child: Image.memory(p, fit: BoxFit.contain),
+          ),
+        ],
+        if (_pairs.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('원문 → 번역', style: Theme.of(context).textTheme.titleSmall),
+          for (final (s, t) in _pairs)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s, style: TextStyle(color: cs.onSurfaceVariant)),
+                  Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Divider(),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}

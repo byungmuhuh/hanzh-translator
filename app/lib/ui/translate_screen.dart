@@ -3,17 +3,38 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/lang.dart';
 import '../engines/translation_engine.dart';
+import 'document_view.dart';
 import 'home.dart';
 
-/// 텍스트 번역 (Google 번역 방식). 이미지·PDF·PPT 번역은 3단계에서 추가.
-class TranslateScreen extends StatefulWidget {
+/// 번역: 텍스트 / 문서·이미지 (Google 번역 방식).
+class TranslateScreen extends StatelessWidget {
   const TranslateScreen({super.key});
 
   @override
-  State<TranslateScreen> createState() => _TranslateScreenState();
+  Widget build(BuildContext context) => const DefaultTabController(
+    length: 2,
+    child: Column(
+      children: [
+        TabBar(
+          tabs: [
+            Tab(icon: Icon(Icons.text_fields), text: '텍스트'),
+            Tab(icon: Icon(Icons.description), text: '문서 · 이미지'),
+          ],
+        ),
+        Expanded(child: TabBarView(children: [TextTranslateView(), DocumentTranslateView()])),
+      ],
+    ),
+  );
 }
 
-class _TranslateScreenState extends State<TranslateScreen> {
+class TextTranslateView extends StatefulWidget {
+  const TextTranslateView({super.key});
+
+  @override
+  State<TextTranslateView> createState() => _TextTranslateViewState();
+}
+
+class _TextTranslateViewState extends State<TextTranslateView> {
   final _input = TextEditingController();
   Lang? _from; // null = 자동 감지
   Lang _to = Lang.zh;
