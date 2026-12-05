@@ -14,8 +14,21 @@ import 'home.dart';
 
 /// 문서·이미지 번역: Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP).
 /// 번역 결과는 원본과 같은 형식으로 저장한다 (이미지는 PNG).
+/// 끌어다 놓은 파일 (파일 탐색기 · 바탕화면에서).
+class DroppedFile {
+  DroppedFile(this.name, this.read);
+  final String name;
+  final Future<Uint8List> Function() read;
+}
+
+/// 문서·이미지로 받을 수 있는 확장자.
+const documentExts = ['docx', 'pptx', 'pdf', 'png', 'jpg', 'jpeg', 'bmp'];
+
 class DocumentTranslateView extends StatefulWidget {
-  const DocumentTranslateView({super.key});
+  const DocumentTranslateView({super.key, this.incoming});
+
+  /// 번역 화면 어디에든 파일을 끌어다 놓으면 여기로 들어온다.
+  final ValueNotifier<DroppedFile?>? incoming;
 
   @override
   State<DocumentTranslateView> createState() => _DocumentTranslateViewState();
@@ -23,8 +36,8 @@ class DocumentTranslateView extends StatefulWidget {
 
 enum _Kind { docx, pptx, pdf, image }
 
-class _DocumentTranslateViewState extends State<DocumentTranslateView> {
-  static const _exts = ['docx', 'pptx', 'pdf', 'png', 'jpg', 'jpeg', 'bmp'];
+class _DocumentTranslateViewState extends State<DocumentTranslateView> with AutomaticKeepAliveClientMixin {
+  static const _exts = documentExts;
 
   String? _name;
   Uint8List? _bytes;
@@ -50,18 +63,53 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
     return null;
   }
 
+  @override
+  void initState() {
+    super.initState();
+    widget.incoming?.addListener(_onIncoming);
+    // 텍스트 탭에 놓은 경우: 이 탭이 만들어지기 전에 파일이 먼저 도착한다.
+    if (widget.incoming?.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onIncoming());
+  }
+
+  @override
+  bool get wantKeepAlive => true; // 탭을 오가도 불러온 파일·번역 결과 유지
+
+  @override
+  void dispose() {
+    widget.incoming?.removeListener(_onIncoming);
+    super.dispose();
+  }
+
+  void _onIncoming() {
+    final f = widget.incoming?.value;
+    if (f == null || _busy || !mounted) return;
+    widget.incoming!.value = null;
+    _open(f.name, f.read);
+  }
+
   Future<void> _pick() async {
     final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _exts);
     if (files.isEmpty) return;
     final f = files.first;
-    final kind = _kindOf(f.name);
+    await _open(f.name, f.readAsBytes);
+  }
+
+  Future<void> _open(String name, Future<Uint8List> Function() read) async {
+    final kind = _kindOf(name);
     if (kind == null) {
-      setState(() => _error = '지원하지 않는 형식입니다. (.doc / .ppt 는 Word·PowerPoint 에서 .docx / .pptx 로 저장한 뒤 넣어 주세요)');
+      setState(() => _error = '지원하지 않는 형식입니다: $name\n(.doc / .ppt 는 Word·PowerPoint 에서 .docx / .pptx 로 저장한 뒤 넣어 주세요)');
       return;
     }
-    final bytes = await f.readAsBytes();
+    final Uint8List bytes;
+    try {
+      bytes = await read();
+    } catch (e) {
+      setState(() => _error = '파일을 읽지 못했습니다: $e');
+      return;
+    }
+    if (!mounted) return;
     setState(() {
-      _name = f.name;
+      _name = name;
       _bytes = bytes;
       _kind = kind;
       _result = null;
@@ -236,6 +284,7 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final cs = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -300,10 +349,35 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> {
         ),
         if (_note != null) Text(_note!, style: TextStyle(color: cs.primary)),
         const SizedBox(height: 8),
-        Text(
-          _name == null ? 'Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP)를 선택하세요.' : '파일: $_name',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
+        if (_name == null)
+          InkWell(
+            onTap: _busy ? null : _pick,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              height: 160,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: cs.outline, width: 1.5),
+                color: cs.surfaceContainerLow,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.file_download_outlined, size: 40, color: cs.primary),
+                  const SizedBox(height: 8),
+                  const Text('파일을 여기로 끌어다 놓거나 눌러서 선택하세요', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP)',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          Text('파일: $_name  (다른 파일을 끌어다 놓으면 바꿉니다)', style: Theme.of(context).textTheme.bodyMedium),
         if (_busy || _status.isNotEmpty) ...[
           const SizedBox(height: 8),
           if (_busy) LinearProgressIndicator(value: _progress),

@@ -1,3 +1,4 @@
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,24 +8,97 @@ import 'document_view.dart';
 import 'home.dart';
 
 /// 번역: 텍스트 / 문서·이미지 (Google 번역 방식).
-class TranslateScreen extends StatelessWidget {
+class TranslateScreen extends StatefulWidget {
   const TranslateScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => const DefaultTabController(
-    length: 2,
-    child: Column(
-      children: [
-        TabBar(
-          tabs: [
-            Tab(icon: Icon(Icons.text_fields), text: '텍스트'),
-            Tab(icon: Icon(Icons.description), text: '문서 · 이미지'),
-          ],
-        ),
-        Expanded(child: TabBarView(children: [TextTranslateView(), DocumentTranslateView()])),
-      ],
-    ),
-  );
+  State<TranslateScreen> createState() => _TranslateScreenState();
+}
+
+/// 파일 탐색기·바탕화면에서 파일을 끌어다 놓으면 '문서 · 이미지' 탭으로 넘겨 바로 연다.
+class _TranslateScreenState extends State<TranslateScreen> with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: 2, vsync: this);
+  final _incoming = ValueNotifier<DroppedFile?>(null);
+  bool _dragging = false;
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    _incoming.dispose();
+    super.dispose();
+  }
+
+  void _onDrop(DropDoneDetails d) {
+    setState(() => _dragging = false);
+    if (d.files.isEmpty) return;
+    final ok = d.files.where((f) => documentExts.contains(f.name.split('.').last.toLowerCase())).toList();
+    final f = ok.isNotEmpty ? ok.first : d.files.first;
+    if (d.files.length > 1) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('한 번에 파일 하나씩 번역합니다: ${f.name}')));
+    }
+    _tabs.animateTo(1);
+    _incoming.value = DroppedFile(f.name, f.readAsBytes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: _onDrop,
+      child: Stack(
+        children: [
+          Column(
+            children: [
+              TabBar(
+                controller: _tabs,
+                tabs: const [
+                  Tab(icon: Icon(Icons.text_fields), text: '텍스트'),
+                  Tab(icon: Icon(Icons.description), text: '문서 · 이미지'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabs,
+                  children: [
+                    const TextTranslateView(),
+                    DocumentTranslateView(incoming: _incoming),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (_dragging)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  margin: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: cs.primary, width: 3),
+                  ),
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.file_download, size: 56, color: cs.onPrimaryContainer),
+                      const SizedBox(height: 8),
+                      Text(
+                        '여기에 놓으면 번역할 파일로 엽니다',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: cs.onPrimaryContainer),
+                      ),
+                      Text('Word · PowerPoint · PDF · 이미지', style: TextStyle(color: cs.onPrimaryContainer)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class TextTranslateView extends StatefulWidget {

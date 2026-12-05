@@ -1,7 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hanzh_translator/core/settings.dart';
 import 'package:hanzh_translator/main.dart';
+
+import 'dart:io';
+
 import 'package:hanzh_translator/records/record_model.dart';
+import 'package:hanzh_translator/ui/document_view.dart';
+import 'package:hanzh_translator/ui/home.dart';
 import 'package:hanzh_translator/records/record_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,5 +64,29 @@ void main() {
     await tester.scrollUntilVisible(find.text('화자 구분 (회의기록)'), 300, scrollable: find.byType(Scrollable).last);
     expect(find.text('음성 인식 (SenseVoice · 한중영 + 언어 판별)'), findsOneWidget);
     expect(find.text('한국어는 Whisper 로 다시 인식'), findsOneWidget);
+  });
+
+  testWidgets('끌어다 놓은 한국어 Word 파일을 열고 번역 방향을 중국어로', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final state = AppState(prefs, records: _NoRecords());
+    final incoming = ValueNotifier<DroppedFile?>(null);
+    final bytes = File('test/fixtures/sample.docx').readAsBytesSync();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          state: state,
+          child: Scaffold(body: DocumentTranslateView(incoming: incoming)),
+        ),
+      ),
+    );
+    expect(find.text('파일을 여기로 끌어다 놓거나 눌러서 선택하세요'), findsOneWidget);
+    incoming.value = DroppedFile('보고서.docx', () async => bytes);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('파일: 보고서.docx'), findsOneWidget);
+    expect(find.textContaining('중국어(으)로 바꿨습니다'), findsOneWidget);
+    incoming.value = DroppedFile('memo.txt', () async => bytes);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('지원하지 않는 형식입니다: memo.txt'), findsOneWidget);
   });
 }
