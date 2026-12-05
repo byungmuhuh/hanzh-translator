@@ -108,6 +108,14 @@ jobs:
     name: Android 설치 파일 (APK)
     runs-on: ubuntu-latest
     steps:
+      - name: 디스크 공간 확보 (안 쓰는 도구 지우기)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL /usr/share/swift "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
       - uses: actions/checkout@v4
 
       - name: 버전 읽기
@@ -126,7 +134,7 @@ jobs:
         with:
           flutter-version: ${{ steps.ver.outputs.flutter }}
           channel: stable
-          cache: true
+          cache: false
 
       - name: 번역 엔진(llama-server) Android 용 빌드
         run: |
@@ -151,7 +159,10 @@ jobs:
             bin=$(find "build-$name" -name llama-server -type f | head -1)
             "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$bin"
             if [ "$name" = fast ]; then cp "$bin" "$OUT/libllama_server.so"; else cp "$bin" "$OUT/libllama_server_basic.so"; fi
+            rm -rf "build-$name"
           done
+          rm -rf llama-src
+          df -h /
           ls -la "$OUT"
 
       - name: 서명 키 준비

@@ -27,6 +27,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 64bit ARM 폰만 (번역 엔진도 arm64 전용). 다른 CPU 용 라이브러리를 빼서 APK 를 줄인다.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     // 릴리스 서명 키: CI 가 GitHub Secrets 에서 꺼내 환경 변수로 넘긴다.
