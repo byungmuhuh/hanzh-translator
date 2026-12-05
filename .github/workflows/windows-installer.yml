@@ -52,10 +52,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = '${{ steps.ver.outputs.llama }}'
-          if (-not $tag) { $tag = gh release view --repo ggml-org/llama.cpp --json tagName -q .tagName }
-          Write-Host "llama.cpp $tag"
-          gh release download $tag --repo ggml-org/llama.cpp --pattern '*bin-win-cpu-x64.zip' --dir llama-dl
+          $pinned = '${{ steps.ver.outputs.llama }}'
+          $rels = if ($pinned) { @(gh api "repos/ggml-org/llama.cpp/releases/tags/$pinned" | ConvertFrom-Json) }
+                  else { gh api 'repos/ggml-org/llama.cpp/releases?per_page=30' | ConvertFrom-Json }
+          # Windows x64 CPU 빌드 zip (cuda·vulkan·sycl·hip·arm64 제외)
+          $asset = $null; $tag = $null
+          foreach ($r in $rels) {
+            $asset = $r.assets | Where-Object {
+              $_.name -match 'win' -and $_.name -match 'x64' -and $_.name -match 'cpu' -and $_.name -like '*.zip' -and
+              $_.name -notmatch 'cuda|vulkan|sycl|hip|arm64|cudart'
+            } | Select-Object -First 1
+            if ($asset) { $tag = $r.tag_name; break }
+            Write-Host "$($r.tag_name): 맞는 파일 없음 → $(($r.assets.name) -join ', ')"
+          }
+          if (-not $asset) { throw 'Windows CPU 용 llama.cpp 파일을 찾지 못함' }
+          Write-Host "llama.cpp $tag / $($asset.name)"
+          New-Item -ItemType Directory -Force llama-dl | Out-Null
+          gh release download $tag --repo ggml-org/llama.cpp --pattern $asset.name --dir llama-dl
+          if ($LASTEXITCODE -ne 0) { throw 'llama.cpp 다운로드 실패' }
           $dest = 'app/build/windows/x64/runner/Release/llama'
           New-Item -ItemType Directory -Force $dest | Out-Null
           Expand-Archive (Get-ChildItem llama-dl/*.zip)[0].FullName -DestinationPath $dest -Force

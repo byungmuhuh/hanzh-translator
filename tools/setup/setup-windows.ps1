@@ -200,9 +200,19 @@ Step '8/9 llama.cpp'
 if ($SkipLlama) {
   Warn '건너뜀 (-SkipLlama)'
 } else {
+  # Windows x64 CPU 빌드 zip 고르기 (cuda·vulkan·sycl·hip·arm64 제외)
+  function Find-WinCpuAsset($rel) {
+    $rel.assets | Where-Object {
+      $_.name -match 'win' -and $_.name -match 'x64' -and $_.name -match 'cpu' -and $_.name -like '*.zip' -and
+      $_.name -notmatch 'cuda|vulkan|sycl|hip|arm64|cudart'
+    } | Select-Object -First 1
+  }
   $tag = $V.llamaCppTag
+  $rel = $null
   if (-not $tag) {
-    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest' -UseBasicParsing
+    $rels = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30' -UseBasicParsing
+    $rel = $rels | Where-Object { Find-WinCpuAsset $_ } | Select-Object -First 1
+    if (-not $rel) { throw 'llama.cpp 최근 릴리스에서 Windows CPU용 파일을 찾지 못했습니다.' }
     $tag = $rel.tag_name
     # 처음 설치한 PC가 버전을 정하고 versions.json 에 적는다. 커밋하면 다른 PC도 같은 버전을 받는다.
     $text = Get-Content $VersionsPath -Raw -Encoding UTF8
@@ -214,14 +224,16 @@ if ($SkipLlama) {
   if ((Test-Path $tagFile) -and ((Get-Content $tagFile -Raw).Trim() -eq $tag)) {
     Ok "이미 llama.cpp $tag"
   } else {
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$tag" -UseBasicParsing
-    $asset = $rel.assets | Where-Object { $_.name -like '*bin-win-cpu-x64.zip' } | Select-Object -First 1
+    if (-not $rel) { $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$tag" -UseBasicParsing }
+    $asset = Find-WinCpuAsset $rel
     if (-not $asset) { throw "llama.cpp $tag 에 Windows CPU용 파일이 없습니다." }
     $zip = Join-Path $env:TEMP 'llama.zip'
     Get-File $asset.browser_download_url $zip
     if (Test-Path $LlamaDir) { Remove-Item -Recurse -Force $LlamaDir }
     Expand-Zip $zip $LlamaDir
     Remove-Item $zip -Force
+    $exe = Get-ChildItem $LlamaDir -Recurse -Filter 'llama-server.exe' | Select-Object -First 1
+    if ($exe -and $exe.DirectoryName -ne $LlamaDir) { Copy-Item "$($exe.DirectoryName)\*" $LlamaDir -Recurse -Force }
     Set-Content -Path $tagFile -Value $tag -Encoding ASCII
     Ok "llama.cpp $tag 설치 ($LlamaDir)"
   }
