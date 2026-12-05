@@ -2,7 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engines/local_llama.dart';
+import '../engines/speech.dart';
 import '../engines/translation_engine.dart';
+import '../records/record_store.dart';
+import '../speech/mic.dart';
+import '../speech/speech_service.dart';
 import 'glossary.dart';
 import 'lang.dart';
 
@@ -29,7 +33,10 @@ enum EngineKind {
 
 /// 앱 전체 상태: 설정 + 단어장 + 번역기. SharedPreferences 에 저장한다.
 class AppState extends ChangeNotifier {
-  AppState(this._prefs, {LocalLlama? local}) : local = local ?? LocalLlama() {
+  AppState(this._prefs, {LocalLlama? local, SpeechService? speech, RecordStore? records})
+    : local = local ?? LocalLlama(),
+      speech = speech ?? SpeechService(),
+      records = records ?? RecordStore() {
     _load();
   }
 
@@ -37,6 +44,27 @@ class AppState extends ChangeNotifier {
 
   /// 내장 번역 엔진 (Windows 설치본).
   final LocalLlama local;
+
+  /// 정리(요약)용 모델. 번역 엔진과 따로 띄운다.
+  late final LocalLlama summaryLlm = LocalLlama(port: local.port + 1, model: GgufModel.qwen3);
+
+  /// 음성 인식 (SenseVoice + Whisper + 화자 구분).
+  final SpeechService speech;
+
+  /// 회의기록 · 수업정리 · 대화 기록 저장소.
+  final RecordStore records;
+
+  /// 기록이 추가·삭제되면 올라간다 (기록 목록 새로고침용).
+  final recordsChanged = ValueNotifier<int>(0);
+
+  /// 음성 출력 (앱 전체에서 하나).
+  final speaker = Speaker();
+
+  /// 마이크 (앱 전체에서 하나).
+  final mic = Mic();
+
+  /// 상대 언어를 고정할지 (false 면 들린 외국어로 자동 전환).
+  bool partnerLocked = false;
 
   Lang myLang = Lang.ko;
   Lang partnerLang = Lang.zh;
@@ -62,6 +90,8 @@ class AppState extends ChangeNotifier {
         (local.supported ? EngineKind.local : EngineKind.mock);
     if (engineKind == EngineKind.local && !local.supported) engineKind = EngineKind.mock;
     serverUrl = _prefs.getString('serverUrl') ?? serverUrl;
+    partnerLocked = _prefs.getBool('partnerLocked') ?? false;
+    speech.koWhisper = _prefs.getBool('koWhisper') ?? true;
     try {
       glossary = GlossaryEntry.decodeAll(_prefs.getString('glossary') ?? '');
     } catch (_) {
@@ -81,7 +111,18 @@ class AppState extends ChangeNotifier {
     OutputMode? toPartnerOutput,
     EngineKind? engineKind,
     String? serverUrl,
+    bool? partnerLocked,
+    bool? koWhisper,
   }) async {
+    if (partnerLocked != null) {
+      this.partnerLocked = partnerLocked;
+      await _prefs.setBool('partnerLocked', partnerLocked);
+    }
+    if (koWhisper != null && koWhisper != speech.koWhisper) {
+      speech.koWhisper = koWhisper;
+      await _prefs.setBool('koWhisper', koWhisper);
+      await speech.stop(); // 다음에 쓸 때 새 설정으로 다시 불러온다.
+    }
     if (partnerLang != null) {
       this.partnerLang = partnerLang;
       await _prefs.setString('partnerLang', partnerLang.name);

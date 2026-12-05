@@ -1,10 +1,12 @@
 /// 내장 엔진을 쓸 수 없는 플랫폼(웹)용.
 class LocalLlama {
-  LocalLlama({this.port = 18080});
+  LocalLlama({this.port = 18080, this.model = GgufModel.hyMt3});
 
   final int port;
+  final GgufModel model;
 
   bool get supported => false;
+  String get baseUrl => 'http://127.0.0.1:$port';
   bool get canOpenModelDir => false;
   Future<void> init() async {}
   String? get serverExe => null;
@@ -17,4 +19,12 @@ class LocalLlama {
   Future<void> stop() async {}
   Future<void> openModelDir() async {}
   bool get running => false;
+}
+
+class GgufModel {
+  const GgufModel({required this.label, required this.subdir});
+  final String label;
+  final String subdir;
+  static const hyMt3 = GgufModel(label: '번역 모델 Hy-MT3 1.8B', subdir: 'models');
+  static const qwen3 = GgufModel(label: '정리 모델 Qwen3 1.7B', subdir: 'llm');
 }

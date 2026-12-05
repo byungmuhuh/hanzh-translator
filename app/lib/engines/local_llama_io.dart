@@ -11,11 +11,10 @@ import 'package:path_provider/path_provider.dart';
 /// - Android: APK 의 네이티브 라이브러리 폴더에 든 libllama_server.so (실행 파일)
 /// 모델은 앱 데이터 폴더(models) 에 받는다.
 class LocalLlama {
-  LocalLlama({this.port = 18080, this.size = '1.8B', this.quant = 'Q4_K_M'});
+  LocalLlama({this.port = 18080, this.model = GgufModel.hyMt3});
 
   final int port;
-  final String size;
-  final String quant;
+  final GgufModel model;
 
   Process? _proc;
   Future<void>? _starting;
@@ -24,7 +23,7 @@ class LocalLlama {
 
   String get baseUrl => 'http://127.0.0.1:$port';
 
-  String? _androidExe;
+  static String? _androidExe;
 
   /// 앱 시작 때 한 번 호출 (Android 는 실행 파일 위치를 네이티브 쪽에 물어봐야 한다).
   Future<void> init() async {
@@ -63,7 +62,7 @@ class LocalLlama {
 
   Future<String> modelDir() async {
     final base = await getApplicationSupportDirectory();
-    final d = Directory('${base.path}${Platform.pathSeparator}models');
+    final d = Directory('${base.path}${Platform.pathSeparator}${model.subdir}');
     await d.create(recursive: true);
     return d.path;
   }
@@ -87,15 +86,7 @@ class LocalLlama {
   /// 모델 받기: huggingface.co → hf-mirror.com → modelscope.cn 순서.
   Future<void> download({void Function(int received, int? total)? onProgress}) async {
     _cancel = false;
-    final repo = 'Hy-MT3-$size-GGUF';
-    final sources = [
-      ('https://huggingface.co/api/models/tencent/$repo', 'https://huggingface.co/tencent/$repo/resolve/main/'),
-      ('https://hf-mirror.com/api/models/tencent/$repo', 'https://hf-mirror.com/tencent/$repo/resolve/main/'),
-      (
-        'https://modelscope.cn/api/v1/models/Tencent-Hunyuan/$repo/repo/files?Revision=master',
-        'https://modelscope.cn/models/Tencent-Hunyuan/$repo/resolve/master/',
-      ),
-    ];
+    final sources = model.sources;
     final errors = <String>[];
     final client = http.Client();
     try {
@@ -110,8 +101,12 @@ class LocalLlama {
             if (j is Map && j['Data'] is Map && j['Data']['Files'] is List)
               for (final s in j['Data']['Files'] as List) '${s['Path']}',
           ];
-          final pick = names.where((n) => n.toLowerCase().endsWith('.gguf') && n.contains(quant)).firstOrNull;
-          if (pick == null) throw '$quant 파일 없음';
+          String? pick;
+          for (final q in model.quants) {
+            pick = names.where((n) => n.toLowerCase().endsWith('.gguf') && n.contains(q)).firstOrNull;
+            if (pick != null) break;
+          }
+          if (pick == null) throw '${model.quants.join('/')} 파일 없음';
           final dest = File('${await modelDir()}${Platform.pathSeparator}${pick.split('/').last}');
           if (dest.existsSync()) return;
           final part = File('${dest.path}.part');
@@ -161,19 +156,20 @@ class LocalLlama {
     if (await _healthy()) return;
     final exe = serverExe;
     if (exe == null) throw Exception('내장 엔진(llama-server)이 설치되어 있지 않습니다.');
-    final model = await findModel();
-    if (model == null) throw Exception('번역 모델이 없습니다. 설정에서 "모델 받기"를 누르세요.');
+    final modelPath = await findModel();
+    if (modelPath == null) throw Exception('${model.label} 이(가) 없습니다. 설정에서 "모델 받기"를 누르세요.');
     _log.clear();
     final p = await Process.start(exe, [
       '-m',
-      model,
+      modelPath,
       '--host',
       '127.0.0.1',
       '--port',
       '$port',
       '-c',
-      '8192',
+      Platform.isAndroid ? '4096' : '8192',
       '--jinja',
+      if (Platform.isAndroid) ...['-t', '${(Platform.numberOfProcessors ~/ 2).clamp(2, 6)}'],
     ], workingDirectory: File(exe).parent.path);
     _proc = p;
     void keep(String line) {
@@ -203,4 +199,62 @@ class LocalLlama {
     _proc?.kill();
     _proc = null;
   }
+}
+
+/// 기기 안에서 돌리는 GGUF 모델 종류와 받는 곳.
+class GgufModel {
+  const GgufModel({required this.label, required this.subdir, required this.sources, required this.quants});
+
+  final String label;
+  final String subdir;
+
+  /// (파일 목록 API, 파일 받는 주소 앞부분)
+  final List<(String, String)> sources;
+  final List<String> quants;
+
+  /// 번역: Tencent Hy-MT3 1.8B
+  static const hyMt3 = GgufModel(
+    label: '번역 모델 Hy-MT3 1.8B (약 1.1GB)',
+    subdir: 'models',
+    quants: ['Q4_K_M'],
+    sources: [
+      (
+        'https://huggingface.co/api/models/tencent/Hy-MT3-1.8B-GGUF',
+        'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/',
+      ),
+      (
+        'https://hf-mirror.com/api/models/tencent/Hy-MT3-1.8B-GGUF',
+        'https://hf-mirror.com/tencent/Hy-MT3-1.8B-GGUF/resolve/main/',
+      ),
+      (
+        'https://modelscope.cn/api/v1/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/repo/files?Revision=master',
+        'https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/',
+      ),
+    ],
+  );
+
+  /// 요약·정리: Qwen3 1.7B
+  static const qwen3 = GgufModel(
+    label: '정리 모델 Qwen3 1.7B (약 1.1~1.8GB)',
+    subdir: 'llm',
+    quants: ['Q4_K_M', 'Q8_0'],
+    sources: [
+      (
+        'https://hf-mirror.com/api/models/unsloth/Qwen3-1.7B-GGUF',
+        'https://hf-mirror.com/unsloth/Qwen3-1.7B-GGUF/resolve/main/',
+      ),
+      (
+        'https://huggingface.co/api/models/unsloth/Qwen3-1.7B-GGUF',
+        'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/',
+      ),
+      (
+        'https://modelscope.cn/api/v1/models/Qwen/Qwen3-1.7B-GGUF/repo/files?Revision=master',
+        'https://modelscope.cn/models/Qwen/Qwen3-1.7B-GGUF/resolve/master/',
+      ),
+      (
+        'https://hf-mirror.com/api/models/Qwen/Qwen3-1.7B-GGUF',
+        'https://hf-mirror.com/Qwen/Qwen3-1.7B-GGUF/resolve/main/',
+      ),
+    ],
+  );
 }

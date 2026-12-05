@@ -84,7 +84,13 @@ class LlamaServerEngine implements TranslationEngine {
   final Duration timeout;
 
   /// Hy-MT3 권장 생성 파라미터.
-  static const params = {'temperature': 0.7, 'top_p': 0.6, 'top_k': 20, 'repeat_penalty': 1.05, 'max_tokens': 4096};
+  static const Map<String, Object> params = {
+    'temperature': 0.7,
+    'top_p': 0.6,
+    'top_k': 20,
+    'repeat_penalty': 1.05,
+    'max_tokens': 4096,
+  };
 
   Uri _u(String path) => Uri.parse(baseUrl.replaceAll(RegExp(r'/+$'), '') + path);
 
@@ -103,13 +109,16 @@ class LlamaServerEngine implements TranslationEngine {
   }
 
   @override
-  Future<String> complete(String prompt) async {
+  Future<String> complete(String prompt) => chat(prompt, params);
+
+  /// 일반 대화 요청 (요약 등 번역 외 용도는 파라미터를 따로 준다).
+  Future<String> chat(String prompt, Map<String, Object> genParams) async {
     final body = jsonEncode({
       'messages': [
         {'role': 'user', 'content': prompt},
       ],
       'stream': false,
-      ...params,
+      ...genParams,
     });
     final r = await _client
         .post(_u('/v1/chat/completions'), headers: {'Content-Type': 'application/json'}, body: body)

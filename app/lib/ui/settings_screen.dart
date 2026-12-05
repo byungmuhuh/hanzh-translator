@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/settings.dart';
+import '../engines/local_llama.dart';
+import '../speech/speech_types.dart';
 import 'home.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -52,6 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 6),
         SegmentedButton<OutputMode>(
+          showSelectedIcon: false,
           segments: [for (final m in OutputMode.values) ButtonSegment(value: m, label: Text(m.label))],
           selected: {value},
           onSelectionChanged: (s) => onChanged(s.first),
@@ -124,10 +127,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const Divider(),
+        const _Section('음성 인식'),
+        if (!app.speech.supported)
+          const ListTile(title: Text('이 기기에서는 음성 인식을 쓸 수 없습니다.'))
+        else ...[
+          for (final id in SttModelId.values) _SttModelCard(id),
+          SwitchListTile(
+            title: const Text('한국어는 Whisper 로 다시 인식'),
+            subtitle: const Text('띄어쓰기 · 받아쓰기가 더 정확해집니다 (한국어 정밀 인식 모델이 있을 때). 조금 느려집니다.'),
+            value: app.speech.koWhisper,
+            onChanged: (v) => app.update(koWhisper: v),
+          ),
+        ],
+        const Divider(),
+        const _Section('AI 정리 (회의록 · 수업 노트)'),
+        if (app.summaryLlm.supported)
+          const _LocalModelCard(summary: true)
+        else
+          const ListTile(title: Text('이 기기에서는 AI 정리를 쓸 수 없습니다.')),
+        const Divider(),
         const _Section('정보'),
         const ListTile(
-          title: Text('한중 통번역 0.3.0'),
-          subtitle: Text('번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper (예정) · 모두 기기 안에서 처리'),
+          title: Text('한중 통번역 0.4.0'),
+          subtitle: Text(
+            '번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper · 화자 구분: pyannote + 3D-Speaker · '
+            '정리: Qwen3 · 모두 기기 안에서 처리',
+          ),
         ),
       ],
     );
@@ -150,7 +175,10 @@ class _Section extends StatelessWidget {
 
 /// 내장 엔진: 모델 받기 · 상태 · 폴더 열기.
 class _LocalModelCard extends StatefulWidget {
-  const _LocalModelCard();
+  const _LocalModelCard({this.summary = false});
+
+  /// true 면 정리(Qwen3) 모델, 아니면 번역(Hy-MT3) 모델.
+  final bool summary;
 
   @override
   State<_LocalModelCard> createState() => _LocalModelCardState();
@@ -174,12 +202,12 @@ class _LocalModelCardState extends State<_LocalModelCard> {
   }
 
   Future<void> _refresh() async {
-    final m = await AppScope.of(context).local.findModel();
+    final m = await _llm(context).findModel();
     if (mounted) setState(() => _model = m);
   }
 
   Future<void> _download() async {
-    final local = AppScope.of(context).local;
+    final local = _llm(context);
     setState(() {
       _downloading = true;
       _error = null;
@@ -205,9 +233,14 @@ class _LocalModelCardState extends State<_LocalModelCard> {
     await _refresh();
   }
 
+  LocalLlama _llm(BuildContext context) {
+    final app = AppScope.of(context);
+    return widget.summary ? app.summaryLlm : app.local;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final local = AppScope.of(context).local;
+    final local = _llm(context);
     String mb(int b) => (b / 1048576).toStringAsFixed(0);
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -217,7 +250,11 @@ class _LocalModelCardState extends State<_LocalModelCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _model == null ? '번역 모델이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)' : '모델: ${_model!.split(RegExp(r'[\\/]')).last}',
+              _model == null
+                  ? (widget.summary
+                        ? 'AI 정리 모델(Qwen3 1.7B)이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)'
+                        : '번역 모델이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)')
+                  : '모델: ${_model!.split(RegExp(r'[\\/]')).last}',
             ),
             if (_downloading) ...[
               const SizedBox(height: 8),
@@ -250,6 +287,120 @@ class _LocalModelCardState extends State<_LocalModelCard> {
               '${local.canOpenModelDir ? ' 직접 받은 .gguf 파일을 모델 폴더에 넣어도 됩니다.' : ' 와이파이에서 받으세요.'}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 음성 인식 모델 하나: 받기 · 진행 · 지우기.
+class _SttModelCard extends StatefulWidget {
+  const _SttModelCard(this.id);
+  final SttModelId id;
+
+  @override
+  State<_SttModelCard> createState() => _SttModelCardState();
+}
+
+class _SttModelCardState extends State<_SttModelCard> {
+  bool? _installed;
+  bool _downloading = false;
+  String _label = '';
+  int _got = 0;
+  int? _total;
+  String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_installed == null) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final ok = await AppScope.of(context).speech.installed(widget.id);
+    if (mounted) setState(() => _installed = ok);
+  }
+
+  Future<void> _download() async {
+    final speech = AppScope.of(context).speech;
+    setState(() {
+      _downloading = true;
+      _error = null;
+      _got = 0;
+      _total = null;
+    });
+    try {
+      await speech.download(
+        widget.id,
+        onProgress: (label, g, t) {
+          if (mounted) {
+            setState(() {
+              _label = label;
+              _got = g;
+              _total = t;
+            });
+          }
+        },
+      );
+      await speech.stop(); // 새 모델로 다시 불러오게
+    } catch (e) {
+      _error = '$e'.replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    setState(() => _downloading = false);
+    await _refresh();
+  }
+
+  Future<void> _remove() async {
+    await AppScope.of(context).speech.remove(widget.id);
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final speech = AppScope.of(context).speech;
+    final id = widget.id;
+    String mb(int b) => (b / 1048576).toStringAsFixed(0);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  _installed == true ? Icons.check_circle : Icons.download_for_offline_outlined,
+                  color: _installed == true ? Colors.green : null,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(id.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                if (_installed == false && !_downloading)
+                  TextButton(onPressed: _download, child: Text('받기 (${id.size})')),
+                if (_downloading) TextButton(onPressed: speech.cancelDownload, child: const Text('취소')),
+                if (_installed == true && !_downloading)
+                  IconButton(tooltip: '지우기', icon: const Icon(Icons.delete_outline), onPressed: _remove),
+              ],
+            ),
+            Text(switch (id) {
+              SttModelId.senseVoice => '필수. 한국어 · 중국어 · 영어를 알아듣고 어떤 언어인지 판별합니다.',
+              SttModelId.whisperKo => '선택. 한국어 받아쓰기 품질을 높입니다.',
+              SttModelId.diarization => '선택. 회의 녹음에서 누가 말했는지 나눕니다.',
+            }, style: Theme.of(context).textTheme.bodySmall),
+            if (_downloading) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: _total == null || _total == 0 ? null : _got / _total!),
+              Text(
+                '$_label  ${mb(_got)} / ${_total == null ? '?' : mb(_total!)} MB',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ],
         ),
       ),

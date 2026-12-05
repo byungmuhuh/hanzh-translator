@@ -1,27 +1,238 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 회의 기록 · 수업 정리. 녹음 → 음성 인식 → 한국어 번역 → Word/PDF 내보내기.
-/// 음성 인식 연결(2단계) 후 구현한다. 지금은 계획만 보여준다.
-class RecordsScreen extends StatelessWidget {
+import '../records/pipeline.dart';
+import '../records/record_model.dart';
+import '../speech/speech_types.dart';
+import 'home.dart';
+import 'record_detail_screen.dart';
+import 'recording_screen.dart';
+
+/// 회의 기록 · 수업 정리 · 저장한 통역 대화 목록.
+class RecordsScreen extends StatefulWidget {
   const RecordsScreen({super.key});
 
   @override
+  State<RecordsScreen> createState() => _RecordsScreenState();
+}
+
+class _RecordsScreenState extends State<RecordsScreen> {
+  List<RecordSession>? _items;
+  ValueNotifier<int>? _changed;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final app = AppScope.of(context);
+    if (_changed != app.recordsChanged) {
+      _changed?.removeListener(_load);
+      _changed = app.recordsChanged..addListener(_load);
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _changed?.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    List<RecordSession> list;
+    try {
+      list = await AppScope.of(context).records.list();
+    } catch (_) {
+      list = [];
+    }
+    if (mounted) setState(() => _items = list);
+  }
+
+  Future<void> _new(RecordKind kind) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordingScreen(kind: kind)));
+  }
+
+  Future<void> _open(RecordSession r) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordDetailScreen(record: r)));
+  }
+
+  /// WAV 파일을 가져와 받아쓰기 → 화자 구분 → 번역.
+  Future<void> _import() async {
+    final app = AppScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await app.speech.installed(SttModelId.senseVoice)) {
+      messenger.showSnackBar(const SnackBar(content: Text('음성 인식 모델이 없습니다. 설정 → 음성 인식에서 먼저 받으세요.')));
+      return;
+    }
+    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['wav']);
+    if (files.isEmpty || !mounted) return;
+    final f = files.first;
+    final kind = await showDialog<RecordKind>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text('${f.name} 를 어떤 기록으로?'),
+        children: [
+          for (final k in [RecordKind.meeting, RecordKind.lecture])
+            SimpleDialogOption(onPressed: () => Navigator.pop(c, k), child: Text(k.label)),
+        ],
+      ),
+    );
+    if (kind == null || !mounted) return;
+
+    final status = ValueNotifier<(String, double?)>(('파일 읽는 중…', null));
+    var cancelled = false;
+    final nav = Navigator.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('녹음 파일 처리 중'),
+          content: ValueListenableBuilder(
+            valueListenable: status,
+            builder: (_, s, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.$1),
+                const SizedBox(height: 12),
+                LinearProgressIndicator(value: s.$2),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                cancelled = true;
+                status.value = ('멈추는 중…', null);
+              },
+              child: const Text('그만'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final now = DateTime.now();
+    final r = RecordSession(
+      id: 'r${now.millisecondsSinceEpoch}',
+      title: f.name.replaceAll(RegExp(r'\.wav$', caseSensitive: false), ''),
+      kind: kind,
+      createdAt: now,
+      hasAudio: true,
+    );
+    try {
+      final samples = await app.records.importAudio(r.id, await f.readAsBytes());
+      r.duration = samples.length / 16000;
+      status.value = ('받아쓰는 중…', 0);
+      final segs = await app.speech.transcribe(
+        samples,
+        onProgress: (d, t) => status.value = ('받아쓰는 중… $d / $t 문장', t == 0 ? null : d / t),
+      );
+      r.segments.addAll([for (final s in segs) Segment(start: s.start, end: s.end, lang: s.lang, text: s.text)]);
+      if (!cancelled && kind == RecordKind.meeting) {
+        status.value = ('화자 구분 중…', null);
+        await diarizeInto(app.speech, r, samples);
+      }
+      await app.records.save(r);
+      if (!cancelled) {
+        await translateSegments(
+          app.translator,
+          r,
+          cancelled: () => cancelled,
+          onProgress: (d, t) => status.value = ('한국어로 번역 중… $d / $t', t == 0 ? null : d / t),
+        );
+      }
+      await app.records.save(r);
+      app.recordsChanged.value++;
+      nav.pop();
+      if (mounted) await _open(r);
+    } catch (e) {
+      nav.pop();
+      if (r.segments.isNotEmpty) {
+        await app.records.save(r);
+        app.recordsChanged.value++;
+      } else {
+        await app.records.delete(r.id);
+      }
+      messenger.showSnackBar(SnackBar(content: Text('처리 실패: ${'$e'.replaceFirst('Exception: ', '')}')));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    const items = [
-      (Icons.mic, '녹음', '회의·수업을 녹음하고 화자별로 나눔'),
-      (Icons.subtitles, '받아쓰기', '중국어 SenseVoice, 한국어 Whisper'),
-      (Icons.translate, '번역', '영어·중국어 내용을 한국어로 (Hy-MT3, 단어장 반영)'),
-      (Icons.summarize, '정리', '요점·결정사항·할 일 요약 (Qwen3, 해외에서는 Claude 선택)'),
-      (Icons.picture_as_pdf, '내보내기', 'Word(.docx) / PDF'),
-    ];
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final app = AppScope.of(context);
+    final items = _items;
+    final supported = app.records.supported && app.speech.supported;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('회의 기록 · 수업 정리', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 4),
-        const Text('음성 인식 엔진을 연결하는 다음 단계에서 사용할 수 있습니다.'),
-        const SizedBox(height: 12),
-        for (final i in items) ListTile(leading: Icon(i.$1), title: Text(i.$2), subtitle: Text(i.$3)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text('회의 기록 · 수업 정리', style: Theme.of(context).textTheme.titleLarge),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: supported ? () => _new(RecordKind.meeting) : null,
+                icon: const Icon(Icons.groups),
+                label: const Text('회의 녹음'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: supported ? () => _new(RecordKind.lecture) : null,
+                icon: const Icon(Icons.school),
+                label: const Text('수업 녹음'),
+              ),
+              OutlinedButton.icon(
+                onPressed: supported ? _import : null,
+                icon: const Icon(Icons.upload_file),
+                label: const Text('녹음 파일(WAV) 가져오기'),
+              ),
+            ],
+          ),
+        ),
+        if (!supported) const Padding(padding: EdgeInsets.all(16), child: Text('이 기기에서는 녹음 · 음성 인식을 쓸 수 없습니다.')),
+        const SizedBox(height: 8),
+        const Divider(height: 1),
+        Expanded(
+          child: items == null
+              ? const Center(child: CircularProgressIndicator())
+              : items.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: Text(
+                      '아직 기록이 없습니다.\n녹음하면 받아쓰기 · 한국어 번역 · AI 정리까지 이어서 할 수 있습니다.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Theme.of(context).hintColor),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final r = items[i];
+                    final d = r.createdAt;
+                    return ListTile(
+                      leading: Icon(switch (r.kind) {
+                        RecordKind.meeting => Icons.groups,
+                        RecordKind.lecture => Icons.school,
+                        RecordKind.conversation => Icons.record_voice_over,
+                      }),
+                      title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '${r.kind.label} · ${d.year}.${d.month}.${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}'
+                        ' · ${fmtTime(r.duration)} · ${r.segments.length}문장${r.summary.isEmpty ? '' : ' · 정리됨'}',
+                      ),
+                      onTap: () => _open(r),
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }

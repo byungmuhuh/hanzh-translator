@@ -29,11 +29,31 @@ android {
         versionName = flutter.versionName
     }
 
+    // 릴리스 서명 키: CI 가 GitHub Secrets 에서 꺼내 환경 변수로 넘긴다.
+    // 없으면 디버그 키 (이 경우 새 버전을 설치할 때 기존 앱을 지워야 할 수 있음).
+    val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    signingConfigs {
+        if (!ksPath.isNullOrEmpty() && !ksPass.isNullOrEmpty()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "hanzh"
+                keyPassword = ksPass
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    // 내장 번역 엔진(libllama_server*.so)을 실행 파일로 쓰려면 설치 시 풀어 두어야 한다.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 }

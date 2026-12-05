@@ -8,13 +8,14 @@
 | 번역 (한↔중 최우선) | Tencent Hy-MT3 (llama.cpp) | 앱 연결 완료, PC에서 llama-server 로 시험 |
 | 커스텀 단어장 | Hy-MT3 프롬프트 + 반영 여부 검사 | 완료 |
 | 숫자 검증 | 원문·번역문 숫자 비교 | 완료 |
-| 실시간 통역 / 문장 통역 화면 | 폰 위아래, 태블릿·Windows 좌우 | 화면 완료, 지금은 글자 입력 |
-| 음성 인식 | SenseVoice(중) / Whisper(한) · sherpa-onnx | 다음 단계 |
+| 실시간 통역 | 마이크 → 언어 자동 판별 → 번역 → 음성 출력, 상대 언어 자동 전환 | 완료 |
+| 문장 통역 | 폰 위아래·PC 좌우 분할, 각자 마이크 눌러 말하기, 되번역 확인 | 완료 |
+| 음성 인식 | SenseVoice(한중영+언어 판별) + Whisper small(한국어 재인식) · Silero VAD · sherpa-onnx | 완료 |
 | 음성 출력 | 지금은 OS 기본 음성 → CosyVoice 2 | 기본 음성 동작 |
 | 문서 번역 Word(.docx)·PPT(.pptx) | 문단 글자만 교체, 서식·표·그림 유지 | 완료 |
 | 문서 번역 PDF | 글자 위치 읽기(없으면 OCR) → 같은 자리에 번역문 → PDF | 완료 |
 | 이미지 번역 | Windows 내장 OCR → 같은 자리에 번역문 → PNG (폰은 PaddleOCR 예정) | Windows 완료 |
-| 회의 기록·수업 정리 | | 다음 단계 |
+| 회의 기록·수업 정리 | 녹음+실시간 받아쓰기·번역, 화자 구분(pyannote+3D-Speaker), Qwen3 AI 정리, Word·PDF·TXT·SRT | 완료 |
 
 ## 그냥 써 보기: 설치 파일 (Windows · Android)
 
@@ -32,6 +33,36 @@
    중국에서 VPN 이 없어도 hf-mirror · ModelScope 로 받습니다.
 3. 통역·번역 화면에서 사용합니다. 첫 번역은 엔진이 켜지느라 10~30초 걸립니다.
 
+### 음성 인식 · 회의 기록 쓰는 법
+
+1. 앱 → **설정 → 음성 인식** 에서 모델을 받습니다.
+   - 음성 인식 (SenseVoice, 약 160MB) — **필수**
+   - 한국어 정밀 인식 (Whisper small, 약 400MB) — 한국어 띄어쓰기·받아쓰기 품질이 좋아짐
+   - 화자 구분 (약 30MB) — 회의에서 누가 말했는지 나눔
+2. 회의록·수업 노트 AI 정리를 쓰려면 **설정 → AI 정리** 에서 정리 모델(Qwen3, 약 1.1GB)도 받습니다.
+3. **통역 탭**
+   - 실시간 통역: "실시간 통역 시작" → 그냥 말하면 언어를 알아듣고 통역합니다. 들린 외국어로 상대 언어가 자동으로 바뀝니다 (자물쇠로 고정 가능).
+     앱이 음성으로 말하는 동안에는 마이크 소리를 버려서 자기 목소리를 다시 통역하지 않습니다.
+   - 문장 통역: 각자 자기 칸의 마이크를 누르고 말한 뒤 다시 누르면 번역됩니다.
+   - 말풍선: 다시 듣기 · 되번역 확인 · 복사. 💾 버튼으로 대화를 기록 탭에 저장합니다.
+4. **기록 탭**: 회의 녹음 / 수업 녹음 / WAV 파일 가져오기 → 받아쓰기 + 한국어 번역 → (회의) 화자 구분 →
+   상세 화면에서 문장 고치기·화자 이름·다시 듣기 → **AI 정리** → **내보내기**(Word · PDF · TXT · SRT, 한국어만/원문+한국어/원문만).
+
+주의: 녹음 중에는 앱 화면을 켜 둔 채로 두세요 (화면이 꺼지지 않게 해 둠). 다른 앱으로 넘어가면 녹음이 멈출 수 있습니다.
+가져오기는 지금은 WAV 만 됩니다 (mp3·m4a 는 PC 에서 WAV 로 바꿔서).
+
+### 안드로이드 서명 키 (한 번만)
+
+키가 없으면 CI 가 임시 키로 서명해서, 새 버전을 깔 때마다 기존 앱을 지워야 합니다. Windows PC 에서 한 번:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-android-key.ps1
+```
+
+키를 `%USERPROFILE%\hanzh-keys` 에 만들고 (저장소에는 안 올라감), GitHub → Settings → Secrets 화면을 열어
+`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD` 두 값을 차례로 클립보드에 넣어 줍니다. 붙여넣고 저장만 하면 됩니다.
+그 폴더는 꼭 따로 백업하세요.
+
 설치 파일은 main 에 push 할 때마다 GitHub Actions 가 새로 만듭니다 (`.github/workflows/build-installers.yml`).
 앱 버전(`app/pubspec.yaml` 의 version)을 올리면 새 Release 가 생기고, 같은 버전이면 설치 파일만 교체됩니다.
 
@@ -40,7 +71,9 @@
 ```
 app/            Flutter 앱 (Android · iOS · Windows · 웹)
   lib/core/       언어 감지, Hy-MT3 프롬프트, 단어장, 숫자 검증, 설정
-  lib/engines/    번역 엔진(llama-server · 모의), 음성
+  lib/engines/    번역 엔진(llama-server · 모의), 음성 출력
+  lib/speech/     음성 인식(sherpa-onnx 작업 스레드), 마이크, 모델 받기
+  lib/records/    회의 기록 저장·내보내기(docx·pdf·txt·srt)·AI 정리
   lib/docs/       문서·이미지 번역 (docx·pptx·PDF·OCR)
   lib/ui/         화면
 poc/            번역 품질 평가 (Hy-MT3 vs 도우바오)

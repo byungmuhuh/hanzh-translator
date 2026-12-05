@@ -1,13 +1,14 @@
 name: hanzh_translator
 description: "한·중·영 통번역 앱 (기기 안에서 처리)"
 publish_to: 'none'
-version: 0.3.0+3
+version: 0.4.0+4
 
 environment:
   sdk: ^3.14.2
 
 dependencies:
   archive: ^4.7.1
+  audioplayers: ^6.8.1
   file_picker: ^13.4.1
   flutter:
     sdk: flutter
@@ -17,7 +18,10 @@ dependencies:
   path_provider: ^2.1.6
   pdf: ^3.13.1
   pdfrx: ^3.2.0
+  record: ^7.2.0
   shared_preferences: ^2.5.6
+  sherpa_onnx: ^2.0.3
+  wakelock_plus: ^1.8.2
   xml: ^7.2.0
 
 dev_dependencies:
@@ -27,3 +31,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/models/silero_vad.onnx
