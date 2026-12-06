@@ -173,7 +173,7 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> with Auto
     }
     // 숫자·기호만 있는 조각은 번역하지 않는다.
     if (!RegExp(r'[A-Za-zㄱ-힣一-鿿]').hasMatch(text)) return null;
-    final r = await app.translator.translate(text, from: src, to: _to);
+    final r = await app.docTranslator.translate(text, from: src, to: _to);
     return r.output;
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hanzh_translator/core/settings.dart';
+import 'package:hanzh_translator/engines/local_llama.dart';
 import 'package:hanzh_translator/main.dart';
 
 import 'dart:io';
@@ -99,5 +100,18 @@ void main() {
     incoming.value = DroppedFile('memo.txt', () async => bytes);
     await tester.pumpAndSettle();
     expect(find.textContaining('지원하지 않는 형식입니다: memo.txt'), findsOneWidget);
+  });
+
+  test('통역 · 번역 모델을 따로 저장', () async {
+    SharedPreferences.setMockInitialValues({'mtModel': 'hy-mt3-1.8b'});
+    final prefs = await SharedPreferences.getInstance();
+    final a = AppState(prefs, records: _NoRecords());
+    expect(a.docLocal.model.id, 'hy-mt3-1.8b'); // 처음엔 통역과 같은 모델
+    await a.update(mtModelDoc: GgufModel.hyMt3Large);
+    expect(a.local.model.id, 'hy-mt3-1.8b');
+    expect(a.docLocal.model.id, 'hy-mt3-7b');
+    final b = AppState(prefs, records: _NoRecords());
+    expect(b.local.model.id, 'hy-mt3-1.8b');
+    expect(b.docLocal.model.id, 'hy-mt3-7b');
   });
 }

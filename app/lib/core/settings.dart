@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engines/local_llama.dart';
@@ -42,8 +43,18 @@ class AppState extends ChangeNotifier {
 
   final SharedPreferences _prefs;
 
-  /// 내장 번역 엔진 (Windows 설치본).
+  /// 내장 번역 엔진 — 통역용 (빠른 모델 권장).
   final LocalLlama local;
+
+  /// 내장 번역 엔진 — 번역용 (텍스트 · 문서 · 이미지 · 기록, 고품질 모델 권장).
+  /// 통역과 같은 모델을 고르면 엔진 하나를 같이 쓴다.
+  late final LocalLlama docLocal = LocalLlama(port: local.port + 2, model: local.model);
+
+  LocalLlama get _docRunner => docLocal.model.id == local.model.id ? local : docLocal;
+
+  /// 모델 받기·지우기용 (실행하지 않음).
+  final _handles = <String, LocalLlama>{};
+  LocalLlama modelHandle(GgufModel m) => _handles[m.id] ??= LocalLlama(port: 0, model: m);
 
   /// 정리(요약)용 모델. 번역 엔진과 따로 띄운다.
   late final LocalLlama summaryLlm = LocalLlama(port: local.port + 1, model: GgufModel.qwen3);
@@ -79,7 +90,11 @@ class AppState extends ChangeNotifier {
   String serverUrl = 'http://127.0.0.1:8080';
   List<GlossaryEntry> glossary = [];
 
+  /// 통역용 번역기.
   late final Translator translator = Translator(_buildEngine(), glossary: glossary);
+
+  /// 번역용 번역기 (텍스트 · 문서 · 이미지 · 기록).
+  late final Translator docTranslator = Translator(_buildEngine(doc: true), glossary: glossary);
 
   void _load() {
     partnerLang = Lang.fromCode(_prefs.getString('partnerLang')) ?? Lang.zh;
@@ -96,6 +111,7 @@ class AppState extends ChangeNotifier {
     }
     _prefs.setBool('engineReset043', true);
     local.model = GgufModel.byId(_prefs.getString('mtModel'));
+    docLocal.model = GgufModel.byId(_prefs.getString('mtModelDoc') ?? _prefs.getString('mtModel'));
     serverUrl = _prefs.getString('serverUrl') ?? serverUrl;
     partnerLocked = _prefs.getBool('partnerLocked') ?? false;
     speech.koWhisper = _prefs.getBool('koWhisper') ?? true;
@@ -106,11 +122,26 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  TranslationEngine _buildEngine() => switch (engineKind) {
-    EngineKind.local => LocalEngine(local),
+  TranslationEngine _buildEngine({bool doc = false}) => switch (engineKind) {
+    EngineKind.local => LocalEngine(doc ? _docRunner : local, beforeStart: _makeRoom),
     EngineKind.llamaServer => LlamaServerEngine(baseUrl: serverUrl),
     EngineKind.mock => MockEngine(),
   };
+
+  /// 휴대폰은 메모리가 적어 번역 엔진을 하나만 띄운다 (다른 쪽을 내림).
+  Future<void> _makeRoom(LocalLlama starting) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    for (final other in [local, docLocal]) {
+      if (!identical(other, starting) && other.running) await other.stop();
+    }
+  }
+
+  /// 앱을 닫을 때 띄운 엔진을 모두 끈다.
+  Future<void> stopEngines() async {
+    await local.stop();
+    await docLocal.stop();
+    await summaryLlm.stop();
+  }
 
   Future<void> update({
     Lang? partnerLang,
@@ -121,11 +152,18 @@ class AppState extends ChangeNotifier {
     bool? partnerLocked,
     bool? koWhisper,
     GgufModel? mtModel,
+    GgufModel? mtModelDoc,
   }) async {
     if (mtModel != null) {
       await local.switchModel(mtModel);
       await _prefs.setString('mtModel', mtModel.id);
     }
+    if (mtModelDoc != null) {
+      await docLocal.switchModel(mtModelDoc);
+      await _prefs.setString('mtModelDoc', mtModelDoc.id);
+    }
+    // 통역과 같은 모델이면 번역 쪽 엔진은 따로 띄우지 않는다.
+    if (identical(_docRunner, local)) await docLocal.stop();
     if (partnerLocked != null) {
       this.partnerLocked = partnerLocked;
       await _prefs.setBool('partnerLocked', partnerLocked);
@@ -156,12 +194,14 @@ class AppState extends ChangeNotifier {
       await _prefs.setString('serverUrl', serverUrl);
     }
     translator.engine = _buildEngine();
+    docTranslator.engine = _buildEngine(doc: true);
     notifyListeners();
   }
 
   Future<void> saveGlossary(List<GlossaryEntry> list) async {
     glossary = list;
     translator.glossary = list;
+    docTranslator.glossary = list;
     await _prefs.setString('glossary', GlossaryEntry.encodeAll(list));
     notifyListeners();
   }

@@ -136,7 +136,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
       await app.records.save(r);
       if (!cancelled) {
         await translateSegments(
-          app.translator,
+          app.docTranslator,
           r,
           cancelled: () => cancelled,
           onProgress: (d, t) => status.value = ('한국어로 번역 중… $d / $t', t == 0 ? null : d / t),

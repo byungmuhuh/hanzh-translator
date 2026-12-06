@@ -190,7 +190,7 @@ class _RecordingScreenState extends State<RecordingScreen> {
     setState(() => _status = '번역 마무리 중…');
     await _translating;
     try {
-      await translateSegments(app.translator, _rec);
+      await translateSegments(app.docTranslator, _rec);
     } catch (_) {}
     await _save();
     app.recordsChanged.value++;

@@ -19,10 +19,10 @@ Future<void> main() async {
   // 앱을 닫을 때 내장 번역 엔진도 끈다.
   _exitListener = AppLifecycleListener(
     onExitRequested: () async {
-      await state.local.stop();
+      await state.stopEngines();
       return AppExitResponse.exit;
     },
-    onDetach: () => state.local.stop(),
+    onDetach: () => state.stopEngines(),
   );
   runApp(HanzhApp(state: state));
 }

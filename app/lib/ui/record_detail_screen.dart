@@ -294,7 +294,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
   Future<void> _retranslate(Segment s) async {
     setState(() => _busy = '번역 중…');
     try {
-      await translateOne(_app.translator, r, s);
+      await translateOne(_app.docTranslator, r, s);
       await _save();
     } catch (e) {
       _snack('번역 실패: $e');
@@ -310,7 +310,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
     });
     try {
       await translateSegments(
-        _app.translator,
+        _app.docTranslator,
         r,
         onlyMissing: false,
         cancelled: () => _cancel,

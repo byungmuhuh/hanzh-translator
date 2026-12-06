@@ -145,11 +145,19 @@ class LlamaServerEngine implements TranslationEngine {
 
 /// 이 PC 에 내장된 llama-server 를 필요할 때 켜서 쓰는 엔진.
 class LocalEngine implements TranslationEngine {
-  LocalEngine(this.local)
+  LocalEngine(this.local, {this.beforeStart})
     : _http = LlamaServerEngine(baseUrl: 'http://127.0.0.1:${local.port}', timeout: const Duration(minutes: 5));
 
   final LocalLlama local;
   final LlamaServerEngine _http;
+
+  /// 엔진을 켜기 전에 부른다 (폰에서 다른 엔진을 내려 메모리 확보).
+  final Future<void> Function(LocalLlama)? beforeStart;
+
+  Future<void> _start() async {
+    if (!local.running) await beforeStart?.call(local);
+    await local.start();
+  }
 
   @override
   String get name => '${local.model.label} (기기 내장)';
@@ -157,7 +165,7 @@ class LocalEngine implements TranslationEngine {
   @override
   Future<String?> healthCheck() async {
     try {
-      await local.start();
+      await _start();
       return null;
     } catch (e) {
       return '$e'.replaceFirst('Exception: ', '');
@@ -166,7 +174,7 @@ class LocalEngine implements TranslationEngine {
 
   @override
   Future<String> complete(String prompt) async {
-    await local.start();
+    await _start();
     return _http.complete(prompt);
   }
 }

@@ -75,21 +75,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(),
         const _Section('번역 엔진'),
         if (app.local.supported) ...[
+          _ModelPicker(
+            title: '통역에 쓸 모델',
+            subtitle: '통역 탭 · 녹음 중 실시간 번역. 빨라야 하므로 1.8B 권장',
+            value: app.local.model,
+            onChanged: (m) => app.update(mtModel: m, engineKind: EngineKind.local),
+          ),
+          _ModelPicker(
+            title: '번역에 쓸 모델',
+            subtitle: '텍스트 · 문서 · 이미지 번역, 기록 번역. 품질이 중요하므로 7B 권장 (PC)',
+            value: app.docLocal.model,
+            onChanged: (m) => app.update(mtModelDoc: m, engineKind: EngineKind.local),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('번역 모델 (기기 안에서 처리)', style: Theme.of(context).textTheme.titleSmall),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text('모델 받기 (고른 모델은 받아 두어야 씁니다)', style: Theme.of(context).textTheme.titleSmall),
           ),
-          RadioGroup<String>(
-            groupValue: app.local.model.id,
-            onChanged: (id) => app.update(mtModel: GgufModel.byId(id), engineKind: EngineKind.local),
-            child: Column(
-              children: [
-                for (final m in GgufModel.translation)
-                  RadioListTile<String>(value: m.id, title: Text(m.label), subtitle: Text(m.note)),
-              ],
-            ),
-          ),
-          if (app.engineKind == EngineKind.local) _LocalModelCard(key: ValueKey(app.local.model.id)),
+          for (final m in GgufModel.translation) _LocalModelCard(key: ValueKey('card-${m.id}'), model: m),
         ],
         Padding(
           padding: const EdgeInsets.all(16),
@@ -171,7 +173,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(),
         const _Section('정보'),
         const ListTile(
-          title: Text('한중 통번역 0.4.3'),
+          title: Text('한중 통번역 0.4.4'),
           subtitle: Text(
             '번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper · 화자 구분: pyannote + 3D-Speaker · '
             '정리: Qwen3 · 모두 기기 안에서 처리',
@@ -198,7 +200,10 @@ class _Section extends StatelessWidget {
 
 /// 내장 엔진: 모델 받기 · 상태 · 폴더 열기.
 class _LocalModelCard extends StatefulWidget {
-  const _LocalModelCard({super.key, this.summary = false});
+  const _LocalModelCard({super.key, this.summary = false, this.model});
+
+  /// 번역 모델 카드일 때 어떤 모델인지.
+  final GgufModel? model;
 
   /// true 면 정리(Qwen3) 모델, 아니면 번역(Hy-MT3) 모델.
   final bool summary;
@@ -258,7 +263,7 @@ class _LocalModelCardState extends State<_LocalModelCard> {
 
   LocalLlama _llm(BuildContext context) {
     final app = AppScope.of(context);
-    return widget.summary ? app.summaryLlm : app.local;
+    return widget.summary ? app.summaryLlm : app.modelHandle(widget.model ?? app.local.model);
   }
 
   @override
@@ -272,12 +277,17 @@ class _LocalModelCardState extends State<_LocalModelCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (!widget.summary) ...[
+              Text(local.model.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(local.model.note, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 4),
+            ],
             Text(
               _model == null
                   ? (widget.summary
                         ? 'AI 정리 모델(Qwen3 1.7B)이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)'
-                        : '${local.model.label} 모델이 아직 없습니다 (${local.model.note.split(" · ").first}, 처음 한 번만 받음)')
-                  : '모델: ${_model!.split(RegExp(r'[\\/]')).last}',
+                        : '아직 받지 않았습니다 (처음 한 번만 받음)')
+                  : '받아 둠: ${_model!.split(RegExp(r'[\\/]')).last}',
             ),
             if (_downloading) ...[
               const SizedBox(height: 8),
@@ -429,4 +439,38 @@ class _SttModelCardState extends State<_SttModelCard> {
       ),
     );
   }
+}
+
+/// 통역용 / 번역용 모델 고르기.
+class _ModelPicker extends StatelessWidget {
+  const _ModelPicker({required this.title, required this.subtitle, required this.value, required this.onChanged});
+  final String title;
+  final String subtitle;
+  final GgufModel value;
+  final ValueChanged<GgufModel> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final m in GgufModel.translation)
+              ChoiceChip(
+                label: Text(m.label),
+                selected: value.id == m.id,
+                showCheckmark: false,
+                onSelected: (_) => onChanged(m),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
 }

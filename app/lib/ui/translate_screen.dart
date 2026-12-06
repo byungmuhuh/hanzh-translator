@@ -126,7 +126,7 @@ class _TextTranslateViewState extends State<TextTranslateView> {
       _error = null;
     });
     try {
-      final r = await app.translator.translate(text, from: _from, to: _to);
+      final r = await app.docTranslator.translate(text, from: _from, to: _to);
       setState(() => _result = r);
     } catch (e) {
       setState(() => _error = '$e');
