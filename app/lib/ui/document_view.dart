@@ -11,6 +11,7 @@ import '../docs/pdf_translate.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'home.dart';
+import 'speak_button.dart';
 
 /// 문서·이미지 번역: Word(.docx) · PowerPoint(.pptx) · PDF · 이미지(PNG/JPG/BMP).
 /// 번역 결과는 원본과 같은 형식으로 저장한다 (이미지는 PNG).
@@ -393,7 +394,12 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> with Auto
         ],
         if (_pairs.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('원문 → 번역', style: Theme.of(context).textTheme.titleSmall),
+          Row(
+            children: [
+              Expanded(child: Text('원문 → 번역', style: Theme.of(context).textTheme.titleSmall)),
+              SpeakButton(text: _pairs.map((p) => p.$2).join('\n'), lang: _to, label: '번역문 전체 읽기'),
+            ],
+          ),
           for (final (s, t) in _pairs)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -401,7 +407,15 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> with Auto
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(s, style: TextStyle(color: cs.onSurfaceVariant)),
-                  Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      SpeakButton(text: t, lang: _to),
+                    ],
+                  ),
                   const Divider(),
                 ],
               ),

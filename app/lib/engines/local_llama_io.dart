@@ -14,7 +14,15 @@ class LocalLlama {
   LocalLlama({this.port = 18080, this.model = GgufModel.hyMt3});
 
   final int port;
-  final GgufModel model;
+
+  /// 지금 쓰는 모델. 바꿀 때는 [switchModel] (실행 중인 엔진을 내린다).
+  GgufModel model;
+
+  Future<void> switchModel(GgufModel m) async {
+    if (m.id == model.id) return;
+    await stop();
+    model = m;
+  }
 
   Process? _proc;
   Future<void>? _starting;
@@ -103,7 +111,9 @@ class LocalLlama {
           ];
           String? pick;
           for (final q in model.quants) {
-            pick = names.where((n) => n.toLowerCase().endsWith('.gguf') && n.contains(q)).firstOrNull;
+            pick = names
+                .where((n) => n.toLowerCase().endsWith('.gguf') && n.toLowerCase().contains(q.toLowerCase()))
+                .firstOrNull;
             if (pick != null) break;
           }
           if (pick == null) throw '${model.quants.join('/')} 파일 없음';
@@ -203,9 +213,21 @@ class LocalLlama {
 
 /// 기기 안에서 돌리는 GGUF 모델 종류와 받는 곳.
 class GgufModel {
-  const GgufModel({required this.label, required this.subdir, required this.sources, required this.quants});
+  const GgufModel({
+    required this.id,
+    required this.label,
+    required this.subdir,
+    required this.sources,
+    required this.quants,
+    this.note = '',
+  });
 
+  /// 설정에 저장하는 이름.
+  final String id;
   final String label;
+
+  /// 설정 화면 설명 (크기 · 권장 기기).
+  final String note;
   final String subdir;
 
   /// (파일 목록 API, 파일 받는 주소 앞부분)
@@ -214,7 +236,9 @@ class GgufModel {
 
   /// 번역: Tencent Hy-MT3 1.8B
   static const hyMt3 = GgufModel(
-    label: '번역 모델 Hy-MT3 1.8B (약 1.1GB)',
+    id: 'hy-mt3-1.8b',
+    label: 'Hy-MT3 1.8B · 빠름',
+    note: '약 1.1GB · 메모리 4GB 이상 · 폰 권장',
     subdir: 'models',
     quants: ['Q4_K_M'],
     sources: [
@@ -233,8 +257,37 @@ class GgufModel {
     ],
   );
 
+  /// 번역: Tencent Hy-MT3 7B (같은 계열의 큰 모델, 품질 우선)
+  static const hyMt3Large = GgufModel(
+    id: 'hy-mt3-7b',
+    label: 'Hy-MT3 7B · 고품질',
+    note: '약 4.7GB · 메모리 8GB 이상 · PC 권장 (1.8B 보다 2~4배 느림)',
+    subdir: 'models-7b',
+    quants: ['Q4_K_M', 'Q4_K_S', 'Q5_K_M', 'Q4_0', 'Q6_K'],
+    sources: [
+      (
+        'https://huggingface.co/api/models/tencent/Hy-MT3-7B-GGUF',
+        'https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/',
+      ),
+      (
+        'https://hf-mirror.com/api/models/tencent/Hy-MT3-7B-GGUF',
+        'https://hf-mirror.com/tencent/Hy-MT3-7B-GGUF/resolve/main/',
+      ),
+      (
+        'https://modelscope.cn/api/v1/models/Tencent-Hunyuan/Hy-MT3-7B-GGUF/repo/files?Revision=master',
+        'https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-7B-GGUF/resolve/master/',
+      ),
+    ],
+  );
+
+  /// 고를 수 있는 번역 모델.
+  static const translation = [hyMt3, hyMt3Large];
+
+  static GgufModel byId(String? id) => translation.firstWhere((m) => m.id == id, orElse: () => hyMt3);
+
   /// 요약·정리: Qwen3 1.7B
   static const qwen3 = GgufModel(
+    id: 'qwen3-1.7b',
     label: '정리 모델 Qwen3 1.7B (약 1.1~1.8GB)',
     subdir: 'llm',
     quants: ['Q4_K_M', 'Q8_0'],

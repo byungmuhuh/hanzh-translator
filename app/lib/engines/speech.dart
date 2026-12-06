@@ -46,6 +46,21 @@ class Speaker {
     }
   }
 
+  /// 이 기기에 [l] 음성이 있는지. 알 수 없으면 null.
+  Future<bool?> hasVoice(Lang l) async {
+    try {
+      final voices = await _engine().getVoices;
+      if (voices is List && voices.isNotEmpty) {
+        return voices.any((v) {
+          if (v is! Map) return false;
+          final loc = '${v['locale'] ?? v['language'] ?? ''}'.toLowerCase().replaceAll('_', '-');
+          return loc.startsWith(l.name);
+        });
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> stop() async {
     _queue.clear();
     try {

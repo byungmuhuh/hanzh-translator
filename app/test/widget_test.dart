@@ -38,6 +38,17 @@ void main() {
     expect(find.byTooltip('되번역으로 확인'), findsOneWidget);
   });
 
+  testWidgets('텍스트 번역 결과를 번역된 언어로 읽기 버튼', (tester) async {
+    await _pump(tester, const Size(400, 860));
+    await tester.tap(find.text('번역'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '안녕하세요');
+    await tester.tap(find.widgetWithText(FilledButton, '번역'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好'), findsOneWidget);
+    expect(find.byTooltip('중국어로 읽어 주기'), findsOneWidget);
+  });
+
   testWidgets('폰: 아래 탭 + 위아래 분할, 문장 통역 동작', (tester) async {
     await _pump(tester, const Size(400, 860));
     expect(find.byType(NavigationBar), findsOneWidget);
@@ -61,7 +72,7 @@ void main() {
     expect(find.text('수업 녹음'), findsOneWidget);
     await tester.tap(find.text('설정'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('화자 구분 (회의기록)'), 300, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(find.text('한국어는 Whisper 로 다시 인식'), 300, scrollable: find.byType(Scrollable).last);
     expect(find.text('음성 인식 (SenseVoice · 한중영 + 언어 판별)'), findsOneWidget);
     expect(find.text('한국어는 Whisper 로 다시 인식'), findsOneWidget);
   });

@@ -3,7 +3,8 @@ class LocalLlama {
   LocalLlama({this.port = 18080, this.model = GgufModel.hyMt3});
 
   final int port;
-  final GgufModel model;
+  GgufModel model;
+  Future<void> switchModel(GgufModel m) async => model = m;
 
   bool get supported => false;
   String get baseUrl => 'http://127.0.0.1:$port';
@@ -22,9 +23,14 @@ class LocalLlama {
 }
 
 class GgufModel {
-  const GgufModel({required this.label, required this.subdir});
+  const GgufModel({required this.id, required this.label, required this.subdir, this.note = ''});
+  final String id;
   final String label;
   final String subdir;
-  static const hyMt3 = GgufModel(label: '번역 모델 Hy-MT3 1.8B', subdir: 'models');
-  static const qwen3 = GgufModel(label: '정리 모델 Qwen3 1.7B', subdir: 'llm');
+  final String note;
+  static const hyMt3 = GgufModel(id: 'hy-mt3-1.8b', label: 'Hy-MT3 1.8B · 빠름', subdir: 'models');
+  static const hyMt3Large = GgufModel(id: 'hy-mt3-7b', label: 'Hy-MT3 7B · 고품질', subdir: 'models-7b');
+  static const translation = [hyMt3, hyMt3Large];
+  static GgufModel byId(String? id) => translation.firstWhere((m) => m.id == id, orElse: () => hyMt3);
+  static const qwen3 = GgufModel(id: 'qwen3-1.7b', label: '정리 모델 Qwen3 1.7B', subdir: 'llm');
 }

@@ -6,6 +6,7 @@ import '../core/lang.dart';
 import '../engines/translation_engine.dart';
 import 'document_view.dart';
 import 'home.dart';
+import 'speak_button.dart';
 
 /// 번역: 텍스트 / 문서·이미지 (Google 번역 방식).
 class TranslateScreen extends StatefulWidget {
@@ -250,6 +251,7 @@ class _OutputBox extends StatelessWidget {
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                     const Spacer(),
+                    SpeakButton(text: r.output, lang: r.to),
                     IconButton(
                       icon: const Icon(Icons.copy),
                       tooltip: '복사',

@@ -89,6 +89,13 @@ class AppState extends ChangeNotifier {
         EngineKind.values.asNameMap()[_prefs.getString('engineKind')] ??
         (local.supported ? EngineKind.local : EngineKind.mock);
     if (engineKind == EngineKind.local && !local.supported) engineKind = EngineKind.mock;
+    // 0.4.3: 모의 엔진·llama-server 는 개발용으로 숨겼으므로, 내장 엔진을 쓸 수 있으면 한 번 되돌린다.
+    if (local.supported && engineKind != EngineKind.local && _prefs.getBool('engineReset043') != true) {
+      engineKind = EngineKind.local;
+      _prefs.setString('engineKind', engineKind.name);
+    }
+    _prefs.setBool('engineReset043', true);
+    local.model = GgufModel.byId(_prefs.getString('mtModel'));
     serverUrl = _prefs.getString('serverUrl') ?? serverUrl;
     partnerLocked = _prefs.getBool('partnerLocked') ?? false;
     speech.koWhisper = _prefs.getBool('koWhisper') ?? true;
@@ -113,7 +120,12 @@ class AppState extends ChangeNotifier {
     String? serverUrl,
     bool? partnerLocked,
     bool? koWhisper,
+    GgufModel? mtModel,
   }) async {
+    if (mtModel != null) {
+      await local.switchModel(mtModel);
+      await _prefs.setString('mtModel', mtModel.id);
+    }
     if (partnerLocked != null) {
       this.partnerLocked = partnerLocked;
       await _prefs.setBool('partnerLocked', partnerLocked);

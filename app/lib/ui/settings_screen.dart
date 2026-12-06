@@ -74,37 +74,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _outputPicker('내 말 → 상대 언어', '내 말을 상대에게 어떻게 전할지', app.toPartnerOutput, (m) => app.update(toPartnerOutput: m)),
         const Divider(),
         const _Section('번역 엔진'),
-        RadioGroup<EngineKind>(
-          groupValue: app.engineKind,
-          onChanged: (k) => app.update(engineKind: k),
-          child: Column(
-            children: [
-              for (final k in EngineKind.values)
-                if (k != EngineKind.local || app.local.supported)
-                  RadioListTile<EngineKind>(value: k, title: Text(k.label)),
-            ],
-          ),
-        ),
-        if (app.engineKind == EngineKind.local) const _LocalModelCard(),
-        if (app.engineKind == EngineKind.llamaServer)
+        if (app.local.supported) ...[
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text('번역 모델 (기기 안에서 처리)', style: Theme.of(context).textTheme.titleSmall),
+          ),
+          RadioGroup<String>(
+            groupValue: app.local.model.id,
+            onChanged: (id) => app.update(mtModel: GgufModel.byId(id), engineKind: EngineKind.local),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextField(
-                  controller: _url,
-                  decoration: const InputDecoration(labelText: 'llama-server 주소', border: OutlineInputBorder()),
-                  onSubmitted: (v) => app.update(serverUrl: v.trim()),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '개발 PC: tools\\run-llama-server.ps1 실행 후 http://127.0.0.1:8080\n'
-                  '안드로이드 에뮬레이터에서는 http://10.0.2.2:8080',
-                ),
+                for (final m in GgufModel.translation)
+                  RadioListTile<String>(value: m.id, title: Text(m.label), subtitle: Text(m.note)),
               ],
             ),
           ),
+          if (app.engineKind == EngineKind.local) _LocalModelCard(key: ValueKey(app.local.model.id)),
+        ],
         Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -125,6 +111,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (_health != null) Expanded(child: Text(_health!)),
             ],
           ),
+        ),
+        ExpansionTile(
+          title: const Text('개발자 옵션'),
+          subtitle: const Text('보통은 필요 없음 (모의 엔진 · 외부 llama-server)'),
+          initiallyExpanded: !app.local.supported || app.engineKind != EngineKind.local,
+          children: [
+            RadioGroup<EngineKind>(
+              groupValue: app.engineKind,
+              onChanged: (k) => app.update(engineKind: k),
+              child: Column(
+                children: [
+                  for (final k in EngineKind.values)
+                    if (k != EngineKind.local || app.local.supported)
+                      RadioListTile<EngineKind>(value: k, title: Text(k.label)),
+                ],
+              ),
+            ),
+            if (app.engineKind == EngineKind.llamaServer)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _url,
+                      decoration: const InputDecoration(labelText: 'llama-server 주소', border: OutlineInputBorder()),
+                      onSubmitted: (v) => app.update(serverUrl: v.trim()),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '개발 PC: tools\\run-llama-server.ps1 실행 후 http://127.0.0.1:8080\n'
+                      '안드로이드 에뮬레이터에서는 http://10.0.2.2:8080',
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ),
         const Divider(),
         const _Section('음성 인식'),
@@ -148,7 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(),
         const _Section('정보'),
         const ListTile(
-          title: Text('한중 통번역 0.4.2'),
+          title: Text('한중 통번역 0.4.3'),
           subtitle: Text(
             '번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper · 화자 구분: pyannote + 3D-Speaker · '
             '정리: Qwen3 · 모두 기기 안에서 처리',
@@ -175,7 +198,7 @@ class _Section extends StatelessWidget {
 
 /// 내장 엔진: 모델 받기 · 상태 · 폴더 열기.
 class _LocalModelCard extends StatefulWidget {
-  const _LocalModelCard({this.summary = false});
+  const _LocalModelCard({super.key, this.summary = false});
 
   /// true 면 정리(Qwen3) 모델, 아니면 번역(Hy-MT3) 모델.
   final bool summary;
@@ -253,7 +276,7 @@ class _LocalModelCardState extends State<_LocalModelCard> {
               _model == null
                   ? (widget.summary
                         ? 'AI 정리 모델(Qwen3 1.7B)이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)'
-                        : '번역 모델이 아직 없습니다 (약 1.1GB, 처음 한 번만 받음)')
+                        : '${local.model.label} 모델이 아직 없습니다 (${local.model.note.split(" · ").first}, 처음 한 번만 받음)')
                   : '모델: ${_model!.split(RegExp(r'[\\/]')).last}',
             ),
             if (_downloading) ...[

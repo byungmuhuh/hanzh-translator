@@ -120,9 +120,19 @@ class LlamaServerEngine implements TranslationEngine {
       'stream': false,
       ...genParams,
     });
-    final r = await _client
-        .post(_u('/v1/chat/completions'), headers: {'Content-Type': 'application/json'}, body: body)
-        .timeout(timeout);
+    final http.Response r;
+    try {
+      r = await _client
+          .post(_u('/v1/chat/completions'), headers: {'Content-Type': 'application/json'}, body: body)
+          .timeout(timeout);
+    } on TimeoutException {
+      throw Exception('번역 엔진 응답이 너무 늦습니다 (${timeout.inSeconds}초). 글을 나눠서 번역하거나 빠른 모델을 쓰세요.');
+    } on http.ClientException {
+      throw Exception(
+        '$baseUrl 에 llama-server 가 켜져 있지 않습니다. '
+        '보통은 설정 → 번역 엔진에서 "기기 내장"을 쓰세요 (llama-server 는 개발용).',
+      );
+    }
     if (r.statusCode != 200) {
       throw Exception('llama-server 오류 ${r.statusCode}: ${utf8.decode(r.bodyBytes)}');
     }
@@ -135,13 +145,14 @@ class LlamaServerEngine implements TranslationEngine {
 
 /// 이 PC 에 내장된 llama-server 를 필요할 때 켜서 쓰는 엔진.
 class LocalEngine implements TranslationEngine {
-  LocalEngine(this.local) : _http = LlamaServerEngine(baseUrl: 'http://127.0.0.1:${local.port}');
+  LocalEngine(this.local)
+    : _http = LlamaServerEngine(baseUrl: 'http://127.0.0.1:${local.port}', timeout: const Duration(minutes: 5));
 
   final LocalLlama local;
   final LlamaServerEngine _http;
 
   @override
-  String get name => 'Hy-MT3 (기기 내장)';
+  String get name => '${local.model.label} (기기 내장)';
 
   @override
   Future<String?> healthCheck() async {
