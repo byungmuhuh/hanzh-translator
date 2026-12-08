@@ -13,8 +13,30 @@ permissions:
   contents: write
 
 jobs:
+  release:
+    name: Release 만들기
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 버전에 맞는 Release 준비 (설치 파일은 각 빌드가 직접 올림)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(grep -oP '^version:\s*\K[0-9.]+' app/pubspec.yaml)"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "${{ github.sha }}" --title "한중 통번역 $tag" --notes-file - <<'NOTES'
+          **Windows**: HanzhTranslator-Setup-*.exe 실행 → 설치
+          **Android (arm64)**: *-android-arm64.apk 를 폰에서 열어 설치 (출처를 알 수 없는 앱 허용 필요)
+
+          처음 실행 후 설정 → 번역 엔진 → "모델 받기" (한 번만, 와이파이 권장). 받은 모델은 업데이트해도 남습니다.
+          NOTES
+          fi
+
   windows:
     name: Windows 설치 프로그램
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-latest
     defaults:
       run:
@@ -98,14 +120,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC 실패 $LASTEXITCODE" }
           Get-ChildItem dist
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HanzhTranslator-Setup
-          path: dist/*.exe
+      - name: Releases 에 올리기
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.app }}"
+          $files = (Get-ChildItem dist\*.exe).FullName
+          gh release upload $tag @files --clobber --repo ${{ github.repository }}
+          if ($LASTEXITCODE -ne 0) { throw "업로드 실패" }
 
 
   android:
     name: Android 설치 파일 (APK)
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: 디스크 공간 확보 (안 쓰는 도구 지우기)
@@ -187,36 +216,8 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/HanzhTranslator-${{ steps.ver.outputs.app }}-android-arm64.apk"
           ls -la ../dist
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HanzhTranslator-Android
-          path: dist/*.apk
-
-  release:
-    name: Releases 에 올리기
-    needs: [windows, android]
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: 게시
+      - name: Releases 에 올리기
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          ls -la dist
-          tag="v$(grep -oP '^version:\s*\K[0-9.]+' app/pubspec.yaml)"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
-          else
-            gh release create "$tag" dist/* --target "${{ github.sha }}" --title "한중 통번역 $tag" --notes-file - <<'NOTES'
-          **Windows**: HanzhTranslator-Setup-*.exe 실행 → 설치
-          **Android (arm64)**: *-android-arm64.apk 를 폰에서 열어 설치 (출처를 알 수 없는 앱 허용 필요)
-
-          처음 실행 후 설정 → 번역 엔진 → "모델 받기" (한 번만, 약 1.1GB, 와이파이 권장)
-          NOTES
-          fi
+        run: gh release upload "v${{ steps.ver.outputs.app }}" dist/*.apk --clobber --repo ${{ github.repository }}
