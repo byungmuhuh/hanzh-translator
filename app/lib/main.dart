@@ -16,6 +16,8 @@ Future<void> main() async {
   final local = LocalLlama();
   await local.init();
   final state = AppState(prefs, local: local);
+  // 연결해 둔 단어장 파일이 바뀌었으면 다시 읽는다.
+  await state.reloadGlossaryFile();
   // 앱을 닫을 때 내장 번역 엔진도 끈다.
   _exitListener = AppLifecycleListener(
     onExitRequested: () async {
@@ -23,6 +25,7 @@ Future<void> main() async {
       return AppExitResponse.exit;
     },
     onDetach: () => state.stopEngines(),
+    onResume: () => state.reloadGlossaryFile(),
   );
   runApp(HanzhApp(state: state));
 }

@@ -11,6 +11,7 @@ class GlossaryEntry {
     required this.target,
     required this.targetLang,
     this.note = '',
+    this.src = '',
   });
 
   final String id;
@@ -22,6 +23,9 @@ class GlossaryEntry {
   /// 뜻·메모 (번역에는 쓰지 않음).
   final String note;
 
+  /// 불러온 TXT 파일 이름 (직접 입력한 항목은 빈칸).
+  final String src;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'source': source,
@@ -29,6 +33,7 @@ class GlossaryEntry {
     'target': target,
     'targetLang': targetLang.name,
     'note': note,
+    if (src.isNotEmpty) 'src': src,
   };
 
   static GlossaryEntry fromJson(Map<String, Object?> j) => GlossaryEntry(
@@ -38,6 +43,7 @@ class GlossaryEntry {
     target: j['target'] as String,
     targetLang: Lang.fromCode(j['targetLang'] as String?) ?? Lang.zh,
     note: (j['note'] as String?) ?? '',
+    src: (j['src'] as String?) ?? '',
   );
 
   static String encodeAll(List<GlossaryEntry> list) =>

@@ -8,7 +8,9 @@ import '../engines/translation_engine.dart';
 import '../records/record_store.dart';
 import '../speech/mic.dart';
 import '../speech/speech_service.dart';
+import 'file_io.dart';
 import 'glossary.dart';
+import 'glossary_txt.dart';
 import 'lang.dart';
 
 /// 출력 방식: 글자, 음성, 둘 다.
@@ -196,6 +198,35 @@ class AppState extends ChangeNotifier {
     translator.engine = _buildEngine();
     docTranslator.engine = _buildEngine(doc: true);
     notifyListeners();
+  }
+
+  /// 연결해 둔 단어장 TXT 파일 (Windows). 파일이 바뀌면 다시 읽는다.
+  String? get glossaryFile => _prefs.getString('glossaryFile');
+
+  Future<void> linkGlossaryFile(String? path, {DateTime? modified}) async {
+    if (path == null) {
+      await _prefs.remove('glossaryFile');
+      await _prefs.remove('glossaryFileTime');
+    } else {
+      await _prefs.setString('glossaryFile', path);
+      if (modified != null) await _prefs.setString('glossaryFileTime', modified.toIso8601String());
+    }
+    notifyListeners();
+  }
+
+  /// 연결된 파일이 바뀌었으면 다시 읽어 그 파일 항목만 바꾼다. 읽었으면 항목 수, 아니면 null.
+  Future<int?> reloadGlossaryFile({bool force = false}) async {
+    final path = glossaryFile;
+    if (path == null) return null;
+    final got = await readFileWithTime(path);
+    if (got == null) return null;
+    final (bytes, time) = got;
+    if (!force && _prefs.getString('glossaryFileTime') == time.toIso8601String()) return null;
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final parsed = GlossaryTxt.parse(GlossaryTxt.decode(bytes), src: name);
+    await saveGlossary(GlossaryTxt.merge(glossary, parsed.entries, replaceSrc: name));
+    await _prefs.setString('glossaryFileTime', time.toIso8601String());
+    return parsed.entries.length;
   }
 
   Future<void> saveGlossary(List<GlossaryEntry> list) async {
