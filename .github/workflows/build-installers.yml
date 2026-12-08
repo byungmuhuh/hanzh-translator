@@ -128,8 +128,8 @@ jobs:
           $tag = "v${{ steps.ver.outputs.app }}"
           # gh 는 "D:\..." 같은 절대 경로를 잘못 읽으므로 폴더 안에서 파일 이름만 넘긴다.
           Set-Location dist
-          $files = (Get-ChildItem *.exe).Name
-          gh release upload $tag @files --clobber --repo ${{ github.repository }}
+          $files = @((Get-ChildItem *.exe).Name)
+          gh release upload $tag $files --clobber --repo ${{ github.repository }}
           if ($LASTEXITCODE -ne 0) { throw "업로드 실패" }
 
 
