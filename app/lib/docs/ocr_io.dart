@@ -3,15 +3,18 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart' as mlkit;
+
 import 'layout.dart';
 
-/// Windows 10/11 내장 OCR (Windows.Media.Ocr) 을 Windows PowerShell 로 호출한다.
-/// 언어별 OCR 은 Windows 설정 → 시간 및 언어 → 언어에서 해당 언어를 추가해야 쓸 수 있다.
+/// 문자 인식(OCR).
+/// - Windows: Windows 10/11 내장 OCR (Windows.Media.Ocr) 을 PowerShell 로 호출한다.
+///   언어별 OCR 은 Windows 설정 → 시간 및 언어 → 언어에서 해당 언어를 추가해야 쓸 수 있다.
+/// - Android·iOS: 앱에 들어 있는 ML Kit 문자 인식(한글·중국어·라틴) 모델. 인터넷·Google Play 서비스 없이 동작.
 class OcrEngine {
-  bool get available => Platform.isWindows;
+  bool get available => Platform.isWindows || Platform.isAndroid || Platform.isIOS;
 
-  String get unavailableReason =>
-      Platform.isWindows ? '' : '이미지 문자 인식은 지금은 Windows 에서만 됩니다 (폰은 다음 단계에서 PaddleOCR 로 추가).';
+  String get unavailableReason => available ? '' : '이미지 문자 인식은 Windows·Android 에서 됩니다.';
 
   /// [langs] 를 차례로 시도해 그 언어 글자가 가장 많이 읽힌 결과를 쓴다. 예: ['zh-Hans-CN', 'ko', 'en-US']
   /// [strict] 이면 [langs] 중 이 PC 에 없는 OCR 언어가 있을 때 바로 알려 준다 (원문 언어를 직접 고른 경우).
@@ -21,6 +24,7 @@ class OcrEngine {
     bool strict = false,
   }) async {
     if (!available) throw UnsupportedError(unavailableReason);
+    if (!Platform.isWindows) return _recognizeMlKit(image, langs);
     final dir = await Directory.systemTemp.createTemp('hanzh_ocr');
     try {
       final img = File('${dir.path}\\in.png')..writeAsBytesSync(image);
@@ -83,6 +87,45 @@ class OcrEngine {
         dir.deleteSync(recursive: true);
       } catch (_) {}
     }
+  }
+}
+
+/// ML Kit: 언어마다 인식기를 돌려 그 언어 글자가 가장 많이 읽힌 결과를 쓴다 (Windows 와 같은 방식).
+Future<List<TextLine>> _recognizeMlKit(Uint8List image, List<String> langs) async {
+  final dir = await Directory.systemTemp.createTemp('hanzh_ocr');
+  try {
+    final file = File('${dir.path}/in.png')..writeAsBytesSync(image);
+    final input = mlkit.InputImage.fromFilePath(file.path);
+    List<TextLine> best = [];
+    var bestScore = -1;
+    for (final tag in {...langs}) {
+      final script = switch (tag) {
+        'ko' => mlkit.TextRecognitionScript.korean,
+        'zh-Hans-CN' => mlkit.TextRecognitionScript.chinese,
+        _ => mlkit.TextRecognitionScript.latin,
+      };
+      final rec = mlkit.TextRecognizer(script: script);
+      try {
+        final res = await rec.processImage(input);
+        final lines = [
+          for (final b in res.blocks)
+            for (final l in b.lines)
+              if (l.text.trim().isNotEmpty) TextLine(normalizeOcrText(l.text), l.boundingBox),
+        ];
+        final score = lines.fold<int>(0, (s, l) => s + ocrScriptScore(tag, l.text));
+        if (score > bestScore) {
+          bestScore = score;
+          best = lines;
+        }
+      } finally {
+        await rec.close();
+      }
+    }
+    return best;
+  } finally {
+    try {
+      dir.deleteSync(recursive: true);
+    } catch (_) {}
   }
 }
 

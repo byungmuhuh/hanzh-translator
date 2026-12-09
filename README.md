@@ -14,7 +14,7 @@
 | 음성 출력 | 지금은 OS 기본 음성 → CosyVoice 2 | 기본 음성 동작 |
 | 문서 번역 Word(.docx)·PPT(.pptx) | 문단 글자만 교체, 서식·표·그림 유지 | 완료 |
 | 문서 번역 PDF | 글자 위치 읽기(없으면 OCR) → 같은 자리에 번역문 → PDF | 완료 |
-| 이미지 번역 | Windows 내장 OCR → 같은 자리에 번역문 → PNG (폰은 PaddleOCR 예정) | Windows 완료 |
+| 이미지 번역 | 문자 인식(Windows 내장 OCR · Android 는 앱 내장 ML Kit 한중영) → 같은 자리에 번역문 → PNG | 완료 |
 | 문서·이미지 번역 방향 | 중·영 → 한, 한 → 중·영 모두. 파일 언어를 보고 방향 자동 선택, 목표 언어 글꼴 지정 | 완료 |
 | 회의 기록·수업 정리 | 녹음+실시간 받아쓰기·번역, 화자 구분(pyannote+3D-Speaker), Qwen3 AI 정리, Word·PDF·TXT·SRT | 완료 |
 

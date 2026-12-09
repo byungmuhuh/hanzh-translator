@@ -71,3 +71,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // 이미지 번역 문자 인식: 한글·중국어 모델을 앱에 넣는다 (Google Play 서비스 없이 동작)
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+}
