@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -104,7 +105,9 @@ class RecordStore {
           throw Exception('이 녹음 파일을 열 수 없습니다 (.$ext). $e');
         }
       } else {
-        final ps = File('${dir.path}${sep}decode.ps1')..writeAsStringSync(_decodeScript);
+        // Windows PowerShell 5 는 BOM 이 없으면 한국어 글자를 깨뜨리므로 UTF-8 BOM 을 붙인다.
+        final ps = File('${dir.path}${sep}decode.ps1')
+          ..writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode(_decodeScript)]);
         final r = await Process.run('powershell.exe', [
           '-NoProfile',
           '-NonInteractive',
@@ -116,7 +119,7 @@ class RecordStore {
           input.path,
           '-Out',
           output.path,
-        ]);
+        ], stdoutEncoding: utf8);
         final err = '${r.stdout}'.trim();
         if (r.exitCode != 0 || err.isNotEmpty || !output.existsSync()) {
           throw Exception('이 녹음 파일을 열 수 없습니다 (.$ext). ${err.isEmpty ? r.stderr : err}'.trim());

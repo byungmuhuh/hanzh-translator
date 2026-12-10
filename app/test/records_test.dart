@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -34,12 +35,51 @@ void main() {
     expect(RecordStore.isWav(m4a), isFalse);
     final dir = await Directory.systemTemp.createTemp('rec');
     final store = RecordStore(root: dir.path);
+    final hasDecoder = Platform.isWindows || Platform.isAndroid;
     await expectLater(
       store.importAudio('y', m4a, name: '회의.m4a'),
-      throwsA(predicate((e) => '$e'.contains('WAV 파일만'))),
+      throwsA(predicate((e) => '$e'.contains(hasDecoder ? '이 녹음 파일을 열 수 없습니다' : 'WAV 파일만'))),
     );
     dir.deleteSync(recursive: true);
   });
+
+  test('Windows 내장 디코더: 44.1kHz 스테레오 → 16kHz 모노 16bit WAV', () async {
+    const rate = 44100, secs = 2;
+    final pcm = BytesBuilder();
+    final h = ByteData(44);
+    void str(int o, String v) {
+      for (var i = 0; i < 4; i++) {
+        h.setUint8(o + i, v.codeUnitAt(i));
+      }
+    }
+
+    str(0, 'RIFF');
+    h.setUint32(4, 36 + rate * secs * 4, Endian.little);
+    str(8, 'WAVE');
+    str(12, 'fmt ');
+    h.setUint32(16, 16, Endian.little);
+    h.setUint16(20, 1, Endian.little);
+    h.setUint16(22, 2, Endian.little);
+    h.setUint32(24, rate, Endian.little);
+    h.setUint32(28, rate * 4, Endian.little);
+    h.setUint16(32, 4, Endian.little);
+    h.setUint16(34, 16, Endian.little);
+    str(36, 'data');
+    h.setUint32(40, rate * secs * 4, Endian.little);
+    pcm.add(h.buffer.asUint8List());
+    final body = ByteData(rate * secs * 4);
+    for (var i = 0; i < rate * secs; i++) {
+      final v = (sin(2 * pi * 440 * i / rate) * 12000).round();
+      body.setInt16(i * 4, v, Endian.little);
+      body.setInt16(i * 4 + 2, v, Endian.little);
+    }
+    pcm.add(body.buffer.asUint8List());
+    final out = await RecordStore.decodeToWav(pcm.toBytes(), '회의 녹음.wav');
+    final (s, r) = RecordStore.parseWav(out);
+    expect(r, 16000);
+    expect(s.length, closeTo(16000 * secs, 1600));
+    expect(s.map((x) => x.abs()).reduce(max), greaterThan(0.2));
+  }, skip: Platform.isWindows ? false : 'Windows 전용');
 
   test('화자 구분 결과를 문장에 붙이고 등장 순서로 번호를 매긴다', () {
     final r = _sample();
