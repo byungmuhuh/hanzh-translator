@@ -260,8 +260,13 @@ try {
   $prof.Audio.ChannelCount = 1
   $prof.Audio.BitsPerSample = 16
   $tr = New-Object Windows.Media.Transcoding.MediaTranscoder
+  # 그래픽 가속이 없는 PC·가상 머신에서도 되도록 소프트웨어로만 변환
+  $tr.HardwareAccelerationEnabled = $false
   $prep = Await ($tr.PrepareFileTranscodeAsync($src, $dst, $prof)) ([Windows.Media.Transcoding.PrepareTranscodeResult])
-  if (-not $prep.CanTranscode) { Write-Output "형식을 지원하지 않습니다: $($prep.FailureReason)"; exit 0 }
+  if (-not $prep.CanTranscode) {
+    $mf = Test-Path (Join-Path $env:SystemRoot 'System32\mfplat.dll')
+    Write-Output "형식을 지원하지 않습니다: $($prep.FailureReason) (Media Foundation: $mf)"; exit 0
+  }
   $op = $prep.TranscodeAsync()
   while ($op.Status -eq [Windows.Foundation.AsyncStatus]::Started) { Start-Sleep -Milliseconds 200 }
   if ($op.Status -ne [Windows.Foundation.AsyncStatus]::Completed) { Write-Output "변환 실패: $($op.ErrorCode.Message)" }
