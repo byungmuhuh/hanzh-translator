@@ -9,6 +9,9 @@ import 'record_detail_screen.dart';
 import 'recording_screen.dart';
 
 /// 회의 기록 · 수업 정리 · 저장한 통역 대화 목록.
+/// 가져올 수 있는 녹음 파일 형식 (WAV 외에는 기기 내장 디코더로 푼다).
+const audioExts = ['wav', 'mp3', 'm4a', 'aac', 'mp4', 'flac', 'wma', 'ogg', 'opus', 'amr', '3gp'];
+
 class RecordsScreen extends StatefulWidget {
   const RecordsScreen({super.key});
 
@@ -55,7 +58,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordDetailScreen(record: r)));
   }
 
-  /// WAV 파일을 가져와 받아쓰기 → 화자 구분 → 번역.
+  /// 녹음 파일(WAV·mp3·m4a 등)을 가져와 받아쓰기 → 화자 구분 → 번역.
   Future<void> _import() async {
     final app = AppScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -63,7 +66,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
       messenger.showSnackBar(const SnackBar(content: Text('음성 인식 모델이 없습니다. 설정 → 음성 인식에서 먼저 받으세요.')));
       return;
     }
-    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['wav']);
+    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: audioExts);
     if (files.isEmpty || !mounted) return;
     final f = files.first;
     final kind = await showDialog<RecordKind>(
@@ -115,13 +118,13 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final now = DateTime.now();
     final r = RecordSession(
       id: 'r${now.millisecondsSinceEpoch}',
-      title: f.name.replaceAll(RegExp(r'\.wav$', caseSensitive: false), ''),
+      title: f.name.replaceAll(RegExp(r'\.[A-Za-z0-9]+$'), ''),
       kind: kind,
       createdAt: now,
       hasAudio: true,
     );
     try {
-      final samples = await app.records.importAudio(r.id, await f.readAsBytes());
+      final samples = await app.records.importAudio(r.id, await f.readAsBytes(), name: f.name);
       r.duration = samples.length / 16000;
       status.value = ('받아쓰는 중…', 0);
       final segs = await app.speech.transcribe(
@@ -189,7 +192,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
               OutlinedButton.icon(
                 onPressed: supported ? _import : null,
                 icon: const Icon(Icons.upload_file),
-                label: const Text('녹음 파일(WAV) 가져오기'),
+                label: const Text('녹음 파일 가져오기'),
               ),
             ],
           ),

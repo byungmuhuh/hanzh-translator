@@ -16,7 +16,7 @@
 | 문서 번역 PDF | 글자 위치 읽기(없으면 OCR) → 같은 자리에 번역문 → PDF | 완료 |
 | 이미지 번역 | 문자 인식(Windows 내장 OCR · Android 는 앱 내장 ML Kit 한중영) → 같은 자리에 번역문 → PNG | 완료 |
 | 문서·이미지 번역 방향 | 중·영 → 한, 한 → 중·영 모두. 파일 언어를 보고 방향 자동 선택, 목표 언어 글꼴 지정 | 완료 |
-| 회의 기록·수업 정리 | 녹음+실시간 받아쓰기·번역, 화자 구분(pyannote+3D-Speaker), Qwen3 AI 정리, Word·PDF·TXT·SRT | 완료 |
+| 회의 기록·수업 정리 | 녹음+실시간 받아쓰기·번역, 화자 구분(pyannote+3D-Speaker), Qwen3 AI 정리, Word·PDF·TXT·SRT, 녹음 파일 가져오기(WAV·mp3·m4a·aac·flac 등) | 완료 |
 
 ## 그냥 써 보기: 설치 파일 (Windows · Android)
 

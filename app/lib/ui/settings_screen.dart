@@ -173,7 +173,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(),
         const _Section('정보'),
         const ListTile(
-          title: Text('한중 통번역 0.4.6'),
+          title: Text('한중 통번역 0.4.7'),
           subtitle: Text(
             '번역: Tencent Hy-MT3 · 음성 인식: SenseVoice / Whisper · 화자 구분: pyannote + 3D-Speaker · '
             '정리: Qwen3 · 모두 기기 안에서 처리',

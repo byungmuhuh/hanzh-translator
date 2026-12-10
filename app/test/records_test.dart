@@ -28,6 +28,19 @@ RecordSession _sample() => RecordSession(
 );
 
 void main() {
+  test('WAV 가 아닌 녹음 파일: 머리글로 알아보고, 디코더가 없는 기기에서는 알기 쉬운 오류', () async {
+    expect(RecordStore.isWav(Uint8List.fromList('RIFF\x00\x00\x00\x00WAVE'.codeUnits)), isTrue);
+    final m4a = Uint8List.fromList([0, 0, 0, 0x20, ...'ftypM4A '.codeUnits, 0, 0, 0, 0]);
+    expect(RecordStore.isWav(m4a), isFalse);
+    final dir = await Directory.systemTemp.createTemp('rec');
+    final store = RecordStore(root: dir.path);
+    await expectLater(
+      store.importAudio('y', m4a, name: '회의.m4a'),
+      throwsA(predicate((e) => '$e'.contains('WAV 파일만'))),
+    );
+    dir.deleteSync(recursive: true);
+  });
+
   test('화자 구분 결과를 문장에 붙이고 등장 순서로 번호를 매긴다', () {
     final r = _sample();
     r.applySpeakerTurns([(0.0, 3.2, 5), (3.2, 7.5, 2), (7.5, 70.0, 5)]);

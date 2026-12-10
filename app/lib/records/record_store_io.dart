@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path_provider/path_provider.dart';
 
 import '../speech/speech_types.dart' show resampleTo16k;
@@ -63,8 +64,10 @@ class RecordStore {
   /// 16bit PCM WAV 읽기 → (소리, 샘플레이트). 여러 채널이면 섞어서 하나로.
   Future<(Float32List, int)> readWav(String path) async => parseWav(await File(path).readAsBytes());
 
-  /// 가져온 WAV 를 16kHz 로 바꿔 기록 폴더에 저장하고, 그 소리를 돌려준다.
-  Future<Float32List> importAudio(String id, Uint8List bytes) async {
+  /// 가져온 녹음 파일(WAV·mp3·m4a 등)을 16kHz 로 바꿔 기록 폴더에 저장하고, 그 소리를 돌려준다.
+  /// WAV 가 아니면 [name] 의 확장자로 형식을 알고, 기기 내장 디코더(Windows Media Foundation·Android MediaCodec)로 푼다.
+  Future<Float32List> importAudio(String id, Uint8List bytes, {String name = 'audio.wav'}) async {
+    if (!isWav(bytes)) bytes = await decodeToWav(bytes, name);
     final (raw, rate) = parseWav(bytes);
     final s = resampleTo16k(raw, rate);
     final sink = await openWav(id);
@@ -75,11 +78,61 @@ class RecordStore {
     return s;
   }
 
+  static bool isWav(Uint8List b) =>
+      b.length >= 12 &&
+      String.fromCharCodes(b.sublist(0, 4)) == 'RIFF' &&
+      String.fromCharCodes(b.sublist(8, 12)) == 'WAVE';
+
+  static const _native = MethodChannel('hanzh/native');
+
+  /// 압축된 소리 파일 → 16kHz 모노 16bit WAV 바이트.
+  static Future<Uint8List> decodeToWav(Uint8List bytes, String name) async {
+    if (!Platform.isWindows && !Platform.isAndroid) {
+      throw Exception('이 기기에서는 WAV 파일만 가져올 수 있습니다.');
+    }
+    final dot = name.lastIndexOf('.');
+    final ext = dot < 0 ? 'bin' : name.substring(dot + 1).toLowerCase();
+    final dir = await Directory.systemTemp.createTemp('hanzh_audio');
+    try {
+      final sep = Platform.pathSeparator;
+      final input = File('${dir.path}${sep}in.$ext')..writeAsBytesSync(bytes);
+      final output = File('${dir.path}${sep}out.wav');
+      if (Platform.isAndroid) {
+        try {
+          await _native.invokeMethod<void>('decodeAudio', {'in': input.path, 'out': output.path});
+        } on Exception catch (e) {
+          throw Exception('이 녹음 파일을 열 수 없습니다 (.$ext). $e');
+        }
+      } else {
+        final ps = File('${dir.path}${sep}decode.ps1')..writeAsStringSync(_decodeScript);
+        final r = await Process.run('powershell.exe', [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          ps.path,
+          '-In',
+          input.path,
+          '-Out',
+          output.path,
+        ]);
+        final err = '${r.stdout}'.trim();
+        if (r.exitCode != 0 || err.isNotEmpty || !output.existsSync()) {
+          throw Exception('이 녹음 파일을 열 수 없습니다 (.$ext). ${err.isEmpty ? r.stderr : err}'.trim());
+        }
+      }
+      return output.readAsBytesSync();
+    } finally {
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+
   static (Float32List, int) parseWav(Uint8List b) {
     final bd = ByteData.sublistView(b);
-    if (b.length < 12 || String.fromCharCodes(b.sublist(0, 4)) != 'RIFF') {
-      throw Exception('WAV 파일이 아닙니다 (지금은 WAV 만 지원).');
-    }
+    if (!isWav(b)) throw Exception('WAV 파일이 아닙니다.');
     var p = 12, rate = 16000, channels = 1, bits = 16;
     while (p + 8 <= b.length) {
       final id = String.fromCharCodes(b.sublist(p, p + 4));
@@ -178,3 +231,38 @@ class _FileWavSink implements WavSink {
     return h.buffer.asUint8List();
   }
 }
+
+/// Windows Media Foundation 으로 mp3·m4a·aac·wma·mp4 등을 16kHz 모노 16bit WAV 로 바꾼다. 실패하면 이유를 출력.
+const _decodeScript = r'''
+param([string]$In, [string]$Out)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+  $null = [Windows.Media.Transcoding.MediaTranscoder, Windows.Media.Transcoding, ContentType = WindowsRuntime]
+  $null = [Windows.Media.MediaProperties.MediaEncodingProfile, Windows.Media.MediaProperties, ContentType = WindowsRuntime]
+  $asTaskG = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+      $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  function Await($op, $type) {
+    $t = $asTaskG.MakeGenericMethod($type).Invoke($null, @($op))
+    $t.Wait(-1) | Out-Null
+    $t.Result
+  }
+  $src = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($In)) ([Windows.Storage.StorageFile])
+  $folder = Await ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync((Split-Path $Out))) ([Windows.Storage.StorageFolder])
+  $dst = Await ($folder.CreateFileAsync((Split-Path $Out -Leaf), [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])
+  $prof = [Windows.Media.MediaProperties.MediaEncodingProfile]::CreateWav([Windows.Media.MediaProperties.AudioEncodingQuality]::Medium)
+  $prof.Audio.SampleRate = 16000
+  $prof.Audio.ChannelCount = 1
+  $prof.Audio.BitsPerSample = 16
+  $tr = New-Object Windows.Media.Transcoding.MediaTranscoder
+  $prep = Await ($tr.PrepareFileTranscodeAsync($src, $dst, $prof)) ([Windows.Media.Transcoding.PrepareTranscodeResult])
+  if (-not $prep.CanTranscode) { Write-Output "형식을 지원하지 않습니다: $($prep.FailureReason)"; exit 0 }
+  $op = $prep.TranscodeAsync()
+  while ($op.Status -eq [Windows.Foundation.AsyncStatus]::Started) { Start-Sleep -Milliseconds 200 }
+  if ($op.Status -ne [Windows.Foundation.AsyncStatus]::Completed) { Write-Output "변환 실패: $($op.ErrorCode.Message)" }
+} catch {
+  Write-Output $_.Exception.Message
+}
+''';

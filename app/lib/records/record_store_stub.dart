@@ -10,7 +10,7 @@ class RecordStore {
   Future<String?> audioPath(String id) async => null;
   Future<WavSink> openWav(String id) => throw UnsupportedError('이 플랫폼에서는 녹음을 지원하지 않습니다.');
   Future<(Float32List, int)> readWav(String path) => throw UnsupportedError('지원하지 않음');
-  Future<Float32List> importAudio(String id, Uint8List bytes) => throw UnsupportedError('지원하지 않음');
+  Future<Float32List> importAudio(String id, Uint8List bytes, {String name = ''}) => throw UnsupportedError('지원하지 않음');
 }
 
 abstract class WavSink {
