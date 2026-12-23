@@ -26,7 +26,7 @@ enum OutputMode {
 }
 
 enum EngineKind {
-  local('Hy-MT3 · 기기 내장'),
+  local('기기 내장'),
   mock('모의 엔진 (테스트용)'),
   llamaServer('Hy-MT3 · llama-server');
 

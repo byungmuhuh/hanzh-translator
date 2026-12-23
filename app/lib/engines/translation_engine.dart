@@ -175,7 +175,13 @@ class LocalEngine implements TranslationEngine {
   @override
   Future<String> complete(String prompt) async {
     await _start();
-    return _http.complete(prompt);
+    return _http.chat(prompt, {
+      ...LlamaServerEngine.params,
+      if (local.model.noThinking) ...{
+        'temperature': 0.2,
+        'chat_template_kwargs': {'enable_thinking': false},
+      },
+    });
   }
 }
 

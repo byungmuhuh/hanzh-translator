@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'shared_models.dart';
+
 /// 기기 안 번역 엔진.
 /// - Windows: 앱 폴더\llama\llama-server.exe
 /// - Android: APK 의 네이티브 라이브러리 폴더에 든 libllama_server.so (실행 파일)
@@ -68,7 +70,19 @@ class LocalLlama {
 
   bool get running => _proc != null;
 
+  /// Windows 에서 PDF 번역기와 같이 쓰는 모델이면 공용 폴더, 아니면 null.
+  String? get _shared => model.file != null && Platform.isWindows ? sharedModelDir(Platform.environment) : null;
+
   Future<String> modelDir() async {
+    final shared = _shared;
+    if (shared != null) {
+      await Directory(shared).create(recursive: true);
+      return shared;
+    }
+    return _ownDir();
+  }
+
+  Future<String> _ownDir() async {
     final base = await getApplicationSupportDirectory();
     final d = Directory('${base.path}${Platform.pathSeparator}${model.subdir}');
     await d.create(recursive: true);
@@ -77,8 +91,18 @@ class LocalLlama {
 
   /// 받아 둔 모델 중 가장 작은 것.
   Future<String?> findModel() async {
+    final shared = _shared;
+    if (shared != null) {
+      final env = Platform.environment;
+      final found = await findSharedModel(shared, model.file!, model.size!, [
+        await _ownDir(), // 이전 버전에서 받은 것
+        '${env['LOCALAPPDATA']}\\BonPDF\\models',
+      ]);
+      if (found != null) return found;
+    }
+    // 직접 넣은 다른 .gguf 파일 (공용 폴더에는 여러 모델이 있으므로 자기 폴더만 본다)
     final files =
-        Directory(await modelDir())
+        Directory(await _ownDir())
             .listSync()
             .whereType<File>()
             .where((f) => f.path.toLowerCase().endsWith('.gguf'))
@@ -113,13 +137,14 @@ class LocalLlama {
           for (final q in model.quants) {
             pick = names
                 .where((n) => n.toLowerCase().endsWith('.gguf') && n.toLowerCase().contains(q.toLowerCase()))
+                .where((n) => model.file == null || n == model.file)
                 .firstOrNull;
             if (pick != null) break;
           }
           if (pick == null) throw '${model.quants.join('/')} 파일 없음';
           final dest = File('${await modelDir()}${Platform.pathSeparator}${pick.split('/').last}');
-          if (dest.existsSync()) return;
-          final part = File('${dest.path}.part');
+          if (dest.existsSync() && (model.size == null || dest.lengthSync() == model.size)) return;
+          final part = File('${dest.path}.hanzh.part'); // PDF 번역기와 겹치지 않게
           final resp = await client.send(http.Request('GET', Uri.parse('$fileBase$pick')));
           if (resp.statusCode != 200) throw '다운로드 HTTP ${resp.statusCode}';
           final sink = part.openWrite();
@@ -135,7 +160,12 @@ class LocalLlama {
             await sink.close();
           }
           if (resp.contentLength != null && got != resp.contentLength) throw '받다가 끊김';
-          await part.rename(dest.path);
+          if (model.size != null && got != model.size) throw '받은 파일 크기가 다름';
+          if (dest.existsSync() && dest.lengthSync() == got) {
+            await part.delete(); // PDF 번역기가 먼저 받았다
+          } else {
+            await part.rename(dest.path);
+          }
           return;
         } catch (e) {
           if (_cancel) rethrow;
@@ -220,6 +250,9 @@ class GgufModel {
     required this.sources,
     required this.quants,
     this.note = '',
+    this.file,
+    this.size,
+    this.noThinking = false,
   });
 
   /// 설정에 저장하는 이름.
@@ -233,6 +266,13 @@ class GgufModel {
   /// (파일 목록 API, 파일 받는 주소 앞부분)
   final List<(String, String)> sources;
   final List<String> quants;
+
+  /// PDF 번역기와 같이 쓰는 모델: 정확한 파일 이름과 크기.
+  final String? file;
+  final int? size;
+
+  /// Qwen3.5: 번역할 때 생각 과정을 끈다.
+  final bool noThinking;
 
   /// 번역: Tencent Hy-MT3 1.8B
   static const hyMt3 = GgufModel(
@@ -261,9 +301,11 @@ class GgufModel {
   static const hyMt3Large = GgufModel(
     id: 'hy-mt3-7b',
     label: 'Hy-MT3 7B · 고품질',
-    note: '약 4.7GB · 메모리 8GB 이상 · PC 권장 (1.8B 보다 2~4배 느림)',
+    note: '약 5.1GB · 메모리 8GB 이상 · PC 권장 (1.8B 보다 2~4배 느림) · PDF 번역기와 같이 씀',
+    file: 'Hy-MT3-7B-Q4_K_M.gguf',
+    size: 5145531232,
     subdir: 'models-7b',
-    quants: ['Q4_K_M', 'Q4_K_S', 'Q5_K_M', 'Q4_0', 'Q6_K'],
+    quants: ['Q4_K_M'],
     sources: [
       (
         'https://huggingface.co/api/models/tencent/Hy-MT3-7B-GGUF',
@@ -280,8 +322,34 @@ class GgufModel {
     ],
   );
 
+  /// 번역: Qwen3.5 4B (PDF 번역기와 같이 씀)
+  static const qwen35 = GgufModel(
+    id: 'qwen3.5-4b',
+    label: 'Qwen3.5 4B',
+    note: '약 2.7GB · 메모리 8GB 이상 · PC 권장 · PDF 번역기와 같이 씀',
+    subdir: 'models-qwen',
+    quants: ['Q4_K_M'],
+    file: 'Qwen3.5-4B-Q4_K_M.gguf',
+    size: 2740937888,
+    noThinking: true,
+    sources: [
+      (
+        'https://huggingface.co/api/models/unsloth/Qwen3.5-4B-GGUF',
+        'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/',
+      ),
+      (
+        'https://hf-mirror.com/api/models/unsloth/Qwen3.5-4B-GGUF',
+        'https://hf-mirror.com/unsloth/Qwen3.5-4B-GGUF/resolve/main/',
+      ),
+      (
+        'https://modelscope.cn/api/v1/models/unsloth/Qwen3.5-4B-GGUF/repo/files?Revision=master',
+        'https://modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/',
+      ),
+    ],
+  );
+
   /// 고를 수 있는 번역 모델.
-  static const translation = [hyMt3, hyMt3Large];
+  static const translation = [hyMt3, hyMt3Large, qwen35];
 
   static GgufModel byId(String? id) => translation.firstWhere((m) => m.id == id, orElse: () => hyMt3);
 
