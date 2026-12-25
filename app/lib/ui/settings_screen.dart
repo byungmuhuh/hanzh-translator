@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/settings.dart';
@@ -87,6 +88,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: app.docLocal.model,
             onChanged: (m) => app.update(mtModelDoc: m, engineKind: EngineKind.local),
           ),
+          if (defaultTargetPlatform == TargetPlatform.windows)
+            FutureBuilder<String>(
+              future: app.local.gpuName(),
+              builder: (context, gpu) => SwitchListTile(
+                title: const Text('GPU 사용'),
+                subtitle: Text(switch (gpu.data) {
+                  null => '그래픽 장치 확인 중',
+                  '' => '쓸 수 있는 그래픽 장치가 없어 CPU 로 번역합니다',
+                  final name => '$name · 번역이 이상하거나 더 느리면 끄세요',
+                }),
+                value: app.useGpu,
+                onChanged: app.setUseGpu,
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text('모델 받기 (고른 모델은 받아 두어야 씁니다)', style: Theme.of(context).textTheme.titleSmall),

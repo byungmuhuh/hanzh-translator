@@ -114,6 +114,7 @@ class AppState extends ChangeNotifier {
     _prefs.setBool('engineReset043', true);
     local.model = GgufModel.byId(_prefs.getString('mtModel'));
     docLocal.model = GgufModel.byId(_prefs.getString('mtModelDoc') ?? _prefs.getString('mtModel'));
+    LocalLlama.useGpu = _prefs.getBool('useGpu') ?? true;
     serverUrl = _prefs.getString('serverUrl') ?? serverUrl;
     partnerLocked = _prefs.getBool('partnerLocked') ?? false;
     speech.koWhisper = _prefs.getBool('koWhisper') ?? true;
@@ -136,6 +137,27 @@ class AppState extends ChangeNotifier {
     for (final other in [local, docLocal]) {
       if (!identical(other, starting) && other.running) await other.stop();
     }
+  }
+
+  /// 처음 쓸 때 기다리지 않도록 모델을 미리 올린다 (Windows 만: 휴대폰은 메모리가 적다).
+  Future<void> preload({bool doc = false}) async {
+    if (defaultTargetPlatform != TargetPlatform.windows || engineKind != EngineKind.local) return;
+    final runner = doc ? _docRunner : local;
+    try {
+      if (runner.supported && await runner.findModel() != null) await runner.start();
+    } catch (_) {} // 문제는 번역할 때 알려 준다
+  }
+
+  bool get useGpu => LocalLlama.useGpu;
+
+  /// 켜져 있던 엔진은 끄고, 다음부터 새 설정으로 올린다.
+  Future<void> setUseGpu(bool on) async {
+    LocalLlama.useGpu = on;
+    await _prefs.setBool('useGpu', on);
+    await local.stop();
+    await docLocal.stop();
+    notifyListeners();
+    await preload();
   }
 
   /// 앱을 닫을 때 띄운 엔진을 모두 끈다.

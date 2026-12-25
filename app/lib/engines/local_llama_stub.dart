@@ -6,6 +6,11 @@ class LocalLlama {
   GgufModel model;
   Future<void> switchModel(GgufModel m) async => model = m;
 
+  static bool useGpu = true;
+  String device = '';
+  Future<String> gpuName() async => '';
+  Future<void> fallBackToCpu() async {}
+
   bool get supported => false;
   String get baseUrl => 'http://127.0.0.1:$port';
   bool get canOpenModelDir => false;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,7 @@ Future<void> main() async {
     onResume: () => state.reloadGlossaryFile(),
   );
   runApp(HanzhApp(state: state));
+  unawaited(state.preload()); // 통역 모델을 미리 올린다
 }
 
 class HanzhApp extends StatelessWidget {

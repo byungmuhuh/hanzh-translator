@@ -5,7 +5,7 @@
 
 | 기능 | 엔진 | 상태 |
 |---|---|---|
-| 번역 (한↔중 최우선) | Tencent Hy-MT3 1.8B(빠름) / 7B(고품질, PC 권장) · Qwen3.5 4B · llama.cpp 내장 (Windows 에서는 7B·Qwen 파일을 PDF 번역기와 `%LOCALAPPDATA%\AIModels` 에서 같이 씀) | 완료 |
+| 번역 (한↔중 최우선) | Tencent Hy-MT3 1.8B(빠름) / 7B(고품질, PC 권장) · Qwen3.5 4B · llama.cpp 내장 · 모델 미리 불러오기 · GPU(Vulkan) 사용 (Windows 에서는 7B·Qwen 파일을 PDF 번역기와 `%LOCALAPPDATA%\AIModels` 에서 같이 씀) | 완료 |
 | 커스텀 단어장 | TXT·CSV 불러오기(끌어다 놓기)·저장, Windows 는 파일 연결로 자동 다시 읽기, Hy-MT3 프롬프트 + 반영 여부 검사 | 완료 |
 | 숫자 검증 | 원문·번역문 숫자 비교 | 완료 |
 | 실시간 통역 | 마이크 → 언어 자동 판별 → 번역 → 음성 출력, 상대 언어 자동 전환 | 완료 |

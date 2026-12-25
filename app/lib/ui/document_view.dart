@@ -120,6 +120,7 @@ class _DocumentTranslateViewState extends State<DocumentTranslateView> with Auto
       _note = null;
       _status = '';
     });
+    AppScope.of(context).preload(doc: true); // 번역을 누르기 전에 모델을 올린다
     await _guessDirection(kind, bytes);
   }
 

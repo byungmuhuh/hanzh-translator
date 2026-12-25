@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'gpu.dart';
 import 'shared_models.dart';
 
 /// 기기 안 번역 엔진.
@@ -32,6 +33,30 @@ class LocalLlama {
   final List<String> _log = [];
 
   String get baseUrl => 'http://127.0.0.1:$port';
+
+  /// 설정의 "GPU 사용". Windows 에서만 쓴다.
+  static bool useGpu = true;
+  static bool _gpuFailed = false;
+  static Future<String>? _gpuName;
+
+  /// 지금 떠 있는 엔진이 쓰는 그래픽 장치 ('' 이면 CPU).
+  String device = '';
+  bool _stopRequested = false;
+
+  Future<String> gpuName() async {
+    final exe = serverExe;
+    if (exe == null || !Platform.isWindows) return '';
+    return _gpuName ??= Process.run(exe, ['--list-devices'], workingDirectory: File(exe).parent.path)
+        .timeout(const Duration(seconds: 60))
+        .then((r) => parseGpuName('${r.stdout}'), onError: (_) => '');
+  }
+
+  /// 그래픽 드라이버 문제: 앱을 다시 켤 때까지 CPU 로 번역한다.
+  Future<void> fallBackToCpu() async {
+    _gpuFailed = true;
+    await stop();
+    device = '';
+  }
 
   static String? _androidExe;
 
@@ -190,7 +215,19 @@ class LocalLlama {
   }
 
   /// 엔진이 꺼져 있으면 켜고 모델이 올라올 때까지 기다린다.
-  Future<void> start() => _starting ??= _start().whenComplete(() => _starting = null);
+  Future<void> start() => _starting ??= _startWithFallback().whenComplete(() => _starting = null);
+
+  Future<void> _startWithFallback() async {
+    _stopRequested = false;
+    try {
+      await _start();
+    } catch (_) {
+      if (device.isEmpty || _stopRequested) rethrow;
+      await fallBackToCpu();
+      _stopRequested = false;
+      await _start();
+    }
+  }
 
   Future<void> _start() async {
     if (await _healthy()) return;
@@ -199,6 +236,8 @@ class LocalLlama {
     final modelPath = await findModel();
     if (modelPath == null) throw Exception('${model.label} 이(가) 없습니다. 설정에서 "모델 받기"를 누르세요.');
     _log.clear();
+    device = useGpu && !_gpuFailed ? await gpuName() : '';
+    if (_stopRequested) throw Exception('번역 엔진 시작을 멈췄습니다.');
     final p = await Process.start(exe, [
       '-m',
       modelPath,
@@ -209,9 +248,11 @@ class LocalLlama {
       '-c',
       Platform.isAndroid ? '4096' : '8192',
       '--jinja',
+      if (Platform.isWindows && device.isEmpty) ...['--device', 'none'],
       if (Platform.isAndroid) ...['-t', '${(Platform.numberOfProcessors ~/ 2).clamp(2, 6)}'],
     ], workingDirectory: File(exe).parent.path);
     _proc = p;
+    if (_stopRequested) p.kill(); // 켜는 사이에 앱을 닫았다
     void keep(String line) {
       _log.add(line);
       if (_log.length > 30) _log.removeAt(0);
@@ -236,6 +277,7 @@ class LocalLlama {
   }
 
   Future<void> stop() async {
+    _stopRequested = true;
     _proc?.kill();
     _proc = null;
   }
